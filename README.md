@@ -18,7 +18,7 @@ The glow in the middle of the menu is the button. Tap it to turn Dawnlight on or
 it for a few seconds to preview the whole sunrise in one minute, which leaves it on.
 
 The bedtime checklist takes its place until everything on it is ticked. Once on, the
-glow fills the screen, dies out to black within 30 seconds, and the screen stays on until the sunrise, so leave the phone plugged in.
+glow fills the screen, dies out to black within 15 seconds, and the screen stays on until the sunrise, so leave the phone plugged in.
 Tapping the black screen turns Dawnlight off. During a sunrise, hold a
 finger anywhere on the screen for a few seconds to end it.
 

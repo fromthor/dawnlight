@@ -110,7 +110,7 @@ export function clockText({ hour, minute }: Time, uses24h: boolean): string {
 }
 
 /** From turning on until the menu has given way to the black night screen. */
-export const NIGHT_AFTER = 30_000;
-/** In that time the glow takes this long to fill the screen, and this long to die out. */
-export const GROW = 15_000;
-export const DIE = 12_000;
+export const NIGHT_AFTER = 14_500;
+/** In that time the glow takes this long to fill the screen, and this long to die out. They overlap. */
+export const GROW = 10_000;
+export const DIE = 9_000;

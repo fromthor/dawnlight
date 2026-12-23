@@ -22,11 +22,11 @@ import type { Light } from '../light';
 import { colors } from '../theme';
 import { usePluggedIn } from '../usePluggedIn';
 
-/** The way into the night: the glow fills the screen, and later dies out from the inside. */
+/** The way into the night: the glow fills the screen, and already dies from the inside as it grows. */
 const BEDTIME = { grow: GROW, wait: NIGHT_AFTER - DIE - 1_000, die: DIE };
 /** The same before a preview, but quicker, and the black after it. */
-const PREVIEW = { grow: 2_500, wait: 2_700, die: 2_800 };
-const PAUSE = 400;
+const PREVIEW = { grow: 2_200, wait: 1_000, die: 2_400 };
+const PAUSE = 300;
 
 type Props = {
   light: Light;
@@ -87,15 +87,16 @@ export function HomeScreen({
     return () => clearTimeout(timer);
   }, [leaving]);
 
-  // The menu makes way before the glow is behind the text.
+  // The glow rolls over the menu, which goes away while it is covered: after the glow has
+  // reached the clock, and before the dark from the middle reaches the hint.
   const fade = useAnimatedStyle(() => ({
-    opacity: 1 - Math.min(1, Math.max(0, (grow.get() - 0.1) / 0.25)),
+    opacity: 1 - Math.min(1, Math.max(0, (grow.get() - 0.8) / 0.1)),
   }));
   // Once it can't be seen, a tap anywhere turns Dawnlight off.
   const [covered, setCovered] = useState(false);
   useEffect(() => {
     if (!nightComing) return;
-    const timer = setTimeout(() => setCovered(true), GROW * 0.42);
+    const timer = setTimeout(() => setCovered(true), GROW * 0.7);
     return () => {
       clearTimeout(timer);
       setCovered(false);
@@ -149,32 +150,34 @@ export function HomeScreen({
           <SideClock label="Ends at" text={clockText(endOf(settings), uses24h)} />
         </View>
       </Animated.View>
-      <Animated.View style={[styles.middle, leaving && styles.covered, fade]}>
-        {showGlow ? (
-          <Animated.View key="glow" entering={FadeIn.duration(900)}>
-            <GlowButton
-              label={enabled ? 'Turn off' : 'Turn on'}
-              hint={enabled ? 'Tap to turn off' : 'Tap to turn on, hold to preview'}
-              touch={touch}
-              held={held}
-              waking={waking}
-              onPress={enabled ? onTurnOff : onTurnOn}
-              onHold={() => setLeaving(true)}
-            />
-          </Animated.View>
-        ) : (
-          listing && (
-            <Animated.View
-              key="list"
-              style={styles.list}
-              entering={FadeIn.duration(400)}
-              exiting={FadeOut.duration(400)}
-            >
-              <Checklist checks={checks} />
+      <View style={styles.middle}>
+        <Animated.View style={[styles.content, leaving && styles.covered, fade]}>
+          {showGlow ? (
+            <Animated.View key="glow" entering={FadeIn.duration(900)}>
+              <GlowButton
+                label={enabled ? 'Turn off' : 'Turn on'}
+                hint={enabled ? 'Tap to turn off' : 'Tap to turn on, hold to preview'}
+                touch={touch}
+                held={held}
+                waking={waking}
+                onPress={enabled ? onTurnOff : onTurnOn}
+                onHold={() => setLeaving(true)}
+              />
             </Animated.View>
-          )
-        )}
-      </Animated.View>
+          ) : (
+            listing && (
+              <Animated.View
+                key="list"
+                style={styles.list}
+                entering={FadeIn.duration(400)}
+                exiting={FadeOut.duration(400)}
+              >
+                <Checklist checks={checks} />
+              </Animated.View>
+            )
+          )}
+        </Animated.View>
+      </View>
       {covered && !leaving && (
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -213,13 +216,15 @@ const styles = StyleSheet.create({
     paddingBottom: 44,
   },
   covered: { pointerEvents: 'none' },
-  // Over the menu, in the exact middle, where the glow and the sunrise are.
+  // Over the menu, in the exact middle, where the glow and the sunrise are. A plain View,
+  // because in the browser an animated one ignores `box-none` and blocks the clock.
   middle: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     pointerEvents: 'box-none',
   },
+  content: { width: '100%', alignItems: 'center' },
   list: { width: '100%', paddingHorizontal: 32 },
   title: {
     fontFamily: 'Anton_400Regular',

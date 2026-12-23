@@ -196,11 +196,11 @@ export default function App() {
   return (
     <View style={styles.root}>
       <StatusBar style="light" hidden={dawn != null || bedside} />
-      {/* The only one, under every screen, so it never starts over. */}
+      {screen}
+      {/* The only one, over every screen, so it never starts over. Touches go through it. */}
       {settings && (
         <Glow light={light} dawn={dawn} asleep={!settings.enabled} paused={bedside && !dawn} />
       )}
-      {screen}
       {guide && video && !dawn && (
         <SettingsGuide problem={guide} video={video} onDone={closeGuide} />
       )}

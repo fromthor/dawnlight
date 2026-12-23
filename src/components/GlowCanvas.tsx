@@ -19,8 +19,11 @@ const effect = Skia.RuntimeEffect.Make(GLOW_SHADER);
 /** 30 frames a second keeps the swaying smooth without running the phone hot. */
 const FRAME = 33;
 
-/** How long a new glow takes to be born, and the old one around it to die. */
-const BIRTH = { duration: 1_000, easing: Easing.out(Easing.quad) };
+/** How long the other colours take to spread through the menu's glow. They start at once. */
+const TURN = { duration: 1_600, easing: Easing.out(Easing.quad) };
+/** How fast the colours flow, and how much faster while they are changing. */
+const FLOW = 0.9;
+const STIR = 3;
 
 /** The menu's glow sways this slowly; 1 is the pace of a full sunrise. */
 const CALM = 0.2;
@@ -58,11 +61,8 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
   const origin = useSharedValue([1, 0]);
   const rival = useSharedValue([-1, 0]);
   const wave = useSharedValue([0, 0, 0]);
-  const fresh = useSharedValue(1);
-  const before = useSharedValue(0);
-  // The newest glow and the one before it, see the shader.
-  const warm = useSharedValue([asleep ? 0 : 1, 0]);
-  const seed = useSharedValue([0, 0]);
+  const awake = useSharedValue(asleep ? 0 : 1);
+  const flow = useSharedValue(0);
 
   useEffect(() => {
     if (paused) return;
@@ -77,12 +77,11 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
       ending.set(over);
       // Livelier as it grows.
       time.set(time.get() + ((now - last) / 1000) * (CALM + (1 - CALM) * reached));
+      const turning = dawn ? 0 : 4 * awake.get() * (1 - awake.get());
+      flow.set(flow.get() + ((now - last) / 1000) * FLOW * (1 + STIR * turning));
       last = now;
       breath.set(Math.sin((now / 1000 / BREATH) * 2 * Math.PI));
-      if (dawn) {
-        warm.set([warmth, 0]);
-        fresh.set(1);
-      }
+      if (dawn) awake.set(warmth);
       const rolling = waveAt(now);
       if (!rolling) {
         wave.set([0, 0, 0]);
@@ -99,7 +98,7 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
     draw();
     const timer = setInterval(draw, FRAME);
     return () => clearInterval(timer);
-  }, [breath, dawn, ending, fresh, grow, origin, paused, progress, rival, shrink, time, warm, wave]);
+  }, [awake, breath, dawn, ending, flow, grow, origin, paused, progress, rival, shrink, time, wave]);
 
   // Back on the menu, the glow carries on from where the sunrise left it.
   const sunrise = dawn != null;
@@ -107,19 +106,11 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
     if (!sunrise) shrink.set(0);
   }, [shrink, sunrise]);
 
-  // On the menu, other colours always come with a new glow.
   useAnimatedReaction(
     () => (sunrise ? null : asleep && held.get() === 0 ? 0 : 1),
-    (wanted) => {
-      if (wanted == null) return;
-      const [current] = warm.get();
-      if (Math.abs(current - wanted) < 0.05) return;
-      const [shape] = seed.get();
-      before.set(fresh.get());
-      warm.set([wanted, current]);
-      seed.set([(shape + 7.31) % 60, shape]);
-      fresh.set(0);
-      fresh.set(withTiming(1, BIRTH));
+    (wanted, before) => {
+      if (wanted == null || wanted === before) return;
+      awake.set(withTiming(wanted, TURN));
     },
     [asleep, sunrise]
   );
@@ -153,10 +144,8 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
       rival: rival.get(),
       wave: wave.get(),
       time: time.get(),
-      fresh: fresh.get(),
-      before: before.get(),
-      warm: warm.get(),
-      seed: seed.get(),
+      awake: awake.get(),
+      flow: flow.get(),
     };
   });
 

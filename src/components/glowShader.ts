@@ -21,16 +21,10 @@ uniform float2 rival;
 // How far they have come, from 0 where they start to 1 at the opposite edge, and how strong
 // each of the two is.
 uniform float3 wave;
-// A glow never changes its colours on the menu. Instead a new one is born inside the old one,
-// which dies around it. 0 is the moment of birth, and at 1 only the new one is left.
-uniform float fresh;
-// How much of the old one was there at that moment.
-uniform float before;
-// The new one and the old one: 0 is light and dark blue, 1 is the sunrise's colours. Only a
-// sunrise goes from one to the other.
-uniform float2 warm;
-// The same two: each has a number that gives it a shape of its own.
-uniform float2 seed;
+// 0 is light and dark blue, 1 is the sunrise's colours. In between, both are there in patches.
+uniform float awake;
+// The colours flow by a clock of their own, which runs faster while they are changing.
+uniform float flow;
 // How fast the light dances. It doesn't affect how fast the morning arrives.
 const float TEMPO = 3.5;
 
@@ -76,12 +70,14 @@ float3 night(float v, float hue) {
   return mix(dark, light, smoothstep(0.25, 0.75, hue));
 }
 
-// The blue light stays while the warm one grows over it, then dies away underneath.
-// The warm one leads with violet and rose, since blue and orange make a dull beige.
+// The colours at one place. "turn" takes it from blue through violet and rose to the warm ones,
+// because blue and orange make a dull gray where they meet.
 float3 daybreak(float v, float hue, float turn) {
-  float3 cool = night(v * (1.0 - smoothstep(0.25, 0.80, turn)), hue);
-  float3 warm = morning(v * smoothstep(0.0, 0.75, turn), hue * mix(0.35, 1.0, smoothstep(0.45, 1.0, turn)));
-  return 1.0 - (1.0 - cool) * (1.0 - warm);
+  float3 violet = strand(v, float3(0.12, 0.03, 0.22), float3(0.58, 0.22, 0.84), float3(0.86, 0.60, 1.0));
+  float3 rose = strand(v, float3(0.24, 0.03, 0.12), float3(0.96, 0.30, 0.52), float3(1.0, 0.68, 0.74));
+  float3 c = mix(night(v, hue), violet, smoothstep(0.0, 0.35, turn));
+  c = mix(c, rose, smoothstep(0.35, 0.65, turn));
+  return mix(c, morning(v, hue), smoothstep(0.65, 1.0, turn));
 }
 
 // A single ring that spreads from "start" through the middle and out the other side, a little
@@ -100,32 +96,37 @@ float4 ring(float2 spot, float2 start, float strength) {
     aim * exp(-30.0 * behind * behind));
 }
 
-// A few thin wisps that trail off the glow, each one curling and as long as it likes.
+// A few wisps that trail off the glow, each one curling and as long as it likes.
 // "q" is the distance from the middle, where 1 is about where the glow has faded.
-float wisps(float2 toward, float q, float t, float own) {
-  float curl = 1.5 * (noise(toward * 1.3 + float2(q * 0.9 - t * 0.16, t * 0.11) + 7.0 + own) - 0.5) * q;
+float wisps(float2 toward, float q, float t) {
+  float curl = 1.5 * (noise(toward * 1.3 + float2(q * 0.9 - t * 0.16, t * 0.11) + 7.0) - 0.5) * q;
   float2 dir = float2(
     toward.x * cos(curl) - toward.y * sin(curl),
     toward.x * sin(curl) + toward.y * cos(curl));
-  float n = noise(dir * 2.1 + float2(t * 0.10, -t * 0.08) + 23.0 + own);
-  // Bright only along a line, and thinner the farther out it gets.
-  float line = pow(1.0 - abs(2.0 * n - 1.0), 3.0 + 4.0 * q);
+  float n = noise(dir * 2.1 + float2(t * 0.10, -t * 0.08) + 23.0);
+  // Broad and soft where it leaves the glow, and narrower the farther out it gets.
+  float line = pow(1.0 - abs(2.0 * n - 1.0), 1.3 + 1.1 * q);
   // Only some of them show at a time.
-  float some = smoothstep(0.38, 0.62, noise(dir * 1.4 + float2(-t * 0.07, t * 0.09) + 47.0 + own));
-  float reach = 0.9 + 0.9 * noise(dir * 1.6 + float2(t * 0.14, t * 0.12) + 71.0 + own);
+  float some = smoothstep(0.38, 0.62, noise(dir * 1.4 + float2(-t * 0.07, t * 0.09) + 47.0));
+  float reach = 0.9 + 0.9 * noise(dir * 1.6 + float2(t * 0.14, t * 0.12) + 71.0);
   return line * some * exp(-pow(q / reach, 2.0));
 }
 
-// One glow. "big" is its size and "bright" its brightness. "hollow" opens it up from the inside,
-// from 0 to 1, and "roll" is how bright the crest and how deep the dip that roll over it are.
-// The alpha is how much light there is, of any colour.
-float4 shine(float2 xy, float own, float warmth, float big, float bright, float hollow, float2 roll) {
+half4 main(float2 point) {
   float narrow = min(size.x, size.y) * 0.5;
+
+  float2 spot = (point - size * 0.5) / narrow;
+  float4 one = ring(spot, origin * size * 0.5 / narrow, wave.y);
+  float4 other = ring(spot, rival * size * 0.5 / narrow, wave.z);
+  // It flares up where the two hit each other.
+  float crest = min(1.3, one.z + other.z + 1.5 * one.z * other.z);
+  float dip = max(one.w, other.w);
+  float2 xy = point - 0.38 * (one.xy + other.xy) * narrow;
   float2 uv = xy / size;
 
   // Two currents bend each other, so the light sways and never repeats.
   float t = time * TEMPO;
-  float2 cell = uv * float2(1.8, 3.2) + own;
+  float2 cell = uv * float2(1.8, 3.2);
   float2 bend = float2(
     noise(cell + float2(t * 0.17, -t * 0.11)),
     noise(cell + float2(-t * 0.13, t * 0.19) + 17.0)) - 0.5;
@@ -138,74 +139,57 @@ float4 shine(float2 xy, float own, float warmth, float big, float bright, float 
   float straight = around;
   around = max(0.0, around + dance * mix(0.62, 0.80, progress));
   float far = length(size * 0.5) / narrow;
-  float spread = 0.44 * big + 0.46 * progress + (far * 1.6 - 0.9) * pow(progress, 4.0);
+  float spread = 0.44 * swell + 0.46 * progress + (far * 1.6 - 0.9) * pow(progress, 4.0);
   float body = exp(-pow(around / spread, mix(1.35, 3.0, progress)));
   // A soft, misshapen glow, most intense in the middle, with a few wisps trailing off it.
   // They melt into it as the sunrise fills the screen.
   float q = straight / spread;
   float2 toward = (xy - size * 0.5) / narrow / max(straight, 0.001);
   // Lopsided: it bulges one way and caves in another, and that slowly wanders around.
-  float bulge = noise(toward * 0.9 + float2(t * 0.09, -t * 0.07) + 11.0 + own) - 0.5;
+  float bulge = noise(toward * 0.9 + float2(t * 0.09, -t * 0.07) + 11.0) - 0.5;
   // The middle itself stays whole.
   float loose = smoothstep(0.0, 0.7, q);
   float glow = exp(-pow(max(0.0, q + 1.1 * dance * loose) / (0.72 + 0.75 * bulge * loose), 1.25));
-  float flare = 1.0 - (1.0 - glow) * (1.0 - 0.55 * wisps(toward, q, t, own) * smoothstep(0.35, 0.85, q));
-  float v = bright * mix(flare, body, smoothstep(0.25, 0.80, progress));
+  float flare = 1.0 - (1.0 - glow) * (1.0 - 0.55 * wisps(toward, q, t) * smoothstep(0.35, 0.85, q));
+  float v = level * mix(flare, body, smoothstep(0.25, 0.80, progress));
 
   // It floats in the black. On the menu it never reaches the edge, and in a sunrise only
   // once it has grown that far.
-  float grown = 1.0 + (spread - 0.44 * big) / 0.44;
+  float grown = 1.0 + (spread - 0.44 * swell) / 0.44;
   v *= 1.0 - smoothstep(0.45 * grown, 0.92 * grown, straight);
 
   // Later in a sunrise some of it spills over the rest of the screen, with black drifting through.
   float patches = noise(cell * 0.9 + bend * 1.6 + float2(t * 0.16, -t * 0.13) + 59.0);
-  float spill = 0.26 * smoothstep(0.15, 0.6, progress) * bright * smoothstep(0.30, 0.85, patches) * exp(-0.28 * around);
+  float spill = 0.26 * smoothstep(0.15, 0.6, progress) * level * smoothstep(0.30, 0.85, patches) * exp(-0.28 * around);
   v = 1.0 - (1.0 - v) * (1.0 - spill);
 
   // A wave is the glow's own light, gathered into a bright crest with a deeper dip behind it.
   // The dip is what shows once everything is bright. In the black there is nothing to gather.
-  v *= 1.0 - 0.42 * roll.y;
-  v = min(1.0, v * (1.0 + 0.8 * roll.x));
-
-  // Pushed out by the one that is born inside.
-  v *= 1.0 - smoothstep(-0.35, 0.35, mix(-0.35, 1.9, hollow) - q + 0.5 * dance);
+  v *= 1.0 - 0.42 * dip;
+  v = min(1.0, v * (1.0 + 0.8 * crest));
 
   // The dark that opens up as it dies.
   float rim = 0.25 + 0.75 * dying;
   v *= 1.0 - smoothstep(-rim, rim, mix(-rim, far + 0.2 + rim, dying) - around);
 
-  float hue = noise(cell * 0.75 + bend * 0.7 + float2(t * 0.09, t * 0.07) + 41.0);
-  // A small glow still shows several colours side by side.
-  hue = clamp(0.5 + (hue - 0.5) * mix(2.3, 1.35, smoothstep(0.0, 0.5, progress)) + 0.10 * (ripple - 0.5), 0.0, 1.0);
-  // Reaches some places well before others.
-  float late = smoothstep(0.2, 0.8, noise(cell * 1.1 + bend + float2(-t * 0.08, t * 0.12) + 83.0));
-  float turn = clamp(warmth * 1.7 - 0.7 * late, 0.0, 1.0);
-  return float4(daybreak(v, hue, turn), v);
-}
-
-half4 main(float2 point) {
-  float narrow = min(size.x, size.y) * 0.5;
-  float2 spot = (point - size * 0.5) / narrow;
-  float4 one = ring(spot, origin * size * 0.5 / narrow, wave.y);
-  float4 other = ring(spot, rival * size * 0.5 / narrow, wave.z);
-  // It flares up where the two hit each other.
-  float2 roll = float2(
-    min(1.3, one.z + other.z + 1.5 * one.z * other.z),
-    max(one.w, other.w));
-  float2 xy = point - 0.38 * (one.xy + other.xy) * narrow;
-
-  float4 young = shine(xy, seed.x, warm.x, swell * mix(0.12, 1.0, fresh), level * min(1.0, 2.5 * fresh), 0.0, roll);
-  float3 c = young.rgb;
-  if (fresh < 1.0) {
-    float4 old = shine(xy, seed.y, warm.y,
-      swell * before * (1.0 + 0.35 * fresh), level * before * (1.0 - fresh * fresh), fresh, roll);
-    // The young one outshines it, since blue and orange on top of each other turn gray.
-    c = 1.0 - (1.0 - c) * (1.0 - old.rgb * (1.0 - smoothstep(0.0, 0.5, young.a)));
-  }
+  // Up to here it is only a shape, bright or dark. The colours are a separate thing that
+  // flows inside it, and they never change the shape.
+  float2 ink = (xy - size * 0.5) / narrow / (0.44 * pow(spread / 0.44, 0.6));
+  float2 drift = float2(
+    noise(ink * 1.1 + float2(flow * 0.21, -flow * 0.16) + 5.0),
+    noise(ink * 1.1 + float2(-flow * 0.18, flow * 0.23) + 29.0)) - 0.5;
+  float2 swirl = ink + 1.1 * drift;
+  float hue = smoothstep(0.10, 0.90, noise(swirl * 1.0 + float2(-flow * 0.13, flow * 0.10) + 41.0));
+  // Reaches some places well before others, and melts into what is around it.
+  float late = smoothstep(0.12, 0.88, noise(swirl * 1.15 + float2(flow * 0.17, flow * 0.12) + 83.0));
+  float turn = clamp(awake * 2.1 - 1.1 * late, 0.0, 1.0);
+  float3 c = daybreak(v, hue, turn);
 
   float grain = hash(point) + hash(point + 71.7) - 1.0;
   c += grain * (1.2 / 255.0) * smoothstep(0.0, 0.02, max(c.r, max(c.g, c.b)));
   c = clamp(c, 0.0, 1.0);
-  return half4(half3(c), 1.0);
+  // It lies over the menu: see-through where it is dark, and covering where it is bright.
+  float cover = max(max(c.r, max(c.g, c.b)), smoothstep(0.05, 0.45, v));
+  return half4(half3(c), cover);
 }
 `;

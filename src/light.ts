@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useSharedValue, type SharedValue } from 'react-native-reanimated';
 
 /**
- * What the screens do to the glow. There is only one glow, under every screen, so it can
+ * What the screens do to the glow. There is only one glow, over every screen, so it can
  * carry on from the menu to a sunrise and back without a cut. All go from 0 to 1.
  */
 export type Light = {
@@ -10,13 +10,13 @@ export type Light = {
   lit: SharedValue<number>;
   /** A finger is on it. */
   touch: SharedValue<number>;
-  /** 1 while it is held, which brings out a warm glow. */
+  /** 1 while it is held, which brings out the warm colours. */
   held: SharedValue<number>;
   /** A held glow swells, on its way to a preview. */
   waking: SharedValue<number>;
-  /** For the night, the menu's glow first grows until it fills the screen... */
+  /** For the night, the menu's glow first grows until it fills the screen, */
   grow: SharedValue<number>;
-  /** ...and then dies out from the inside. */
+  /** and dies out from the inside at the same time. */
   die: SharedValue<number>;
   /** There is no glow at all. Going back to 0, it grows from nothing. */
   gone: SharedValue<number>;
