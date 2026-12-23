@@ -1,3 +1,4 @@
+import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 
 import type { AlarmProblem } from './alarm';
@@ -6,7 +7,8 @@ import type { AlarmProblem } from './alarm';
  * iOS never lets an app light the screen or open itself, so the sunrise runs from
  * the bedside screen. The notification is a backup for when the app was left.
  */
-export const canWakePhone = false;
+export const mustStayOpen = true;
+export const canSwitchDnd = false;
 
 const ID = 'dawn';
 
@@ -33,10 +35,15 @@ export async function askPermission(): Promise<void> {
   await Notifications.requestPermissionsAsync();
 }
 
-export async function findProblem(): Promise<AlarmProblem> {
-  return null;
+export async function findProblems(): Promise<AlarmProblem[]> {
+  return [];
 }
 
-export function openSettingsFor(_problem: AlarmProblem): void {}
+/** iOS only lets an app open its own page; the video leads on from there. */
+export function openSettingsFor(_problem: AlarmProblem): void {
+  Linking.openSettings();
+}
+
 export function dawnStarted(): void {}
 export function dawnEnded(): void {}
+export function morningOver(): void {}

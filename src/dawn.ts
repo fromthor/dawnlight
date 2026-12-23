@@ -1,8 +1,9 @@
 export type Settings = {
+  /** The time to wake up, which is the middle of the sunrise. */
   hour: number;
   minute: number;
-  /** Minutes from black to full light. */
-  length: number;
+  /** iPhone only: whether the user has been to set up Do Not Disturb, which apps can't see. */
+  dnd: boolean;
   enabled: boolean;
   /** When the alarm was last turned on or changed; earlier dawns don't count. */
   armedAt: number;
@@ -10,24 +11,32 @@ export type Settings = {
   endedAt: number;
 };
 
-export const LENGTHS = [10, 20, 30, 45];
-
 export const DEFAULTS: Settings = {
-  hour: 5,
+  hour: 7,
   minute: 0,
-  length: 20,
+  dnd: false,
   enabled: false,
   armedAt: 0,
   endedAt: 0,
 };
 
 const MINUTE = 60_000;
-/** How long full light stays on if nobody stops it. */
-const HOLD = 60 * MINUTE;
+/** The sunrise starts this long before the wake-up time and ends this long after. */
+const HALF = 15;
 
+/** `duration` is the climb from nothing to the peak; the way back down takes as long. */
 export type Dawn = { startedAt: number; duration: number; preview: boolean };
 
-type Time = Pick<Settings, 'hour' | 'minute'>;
+export type Time = Pick<Settings, 'hour' | 'minute'>;
+
+/** A clock time some minutes earlier or later, wrapping around midnight. */
+export function shift({ hour, minute }: Time, minutes: number): Time {
+  const total = (hour * 60 + minute + minutes + 1440) % 1440;
+  return { hour: Math.floor(total / 60), minute: total % 60 };
+}
+
+export const startOf = (wake: Time) => shift(wake, -HALF);
+export const endOf = (wake: Time) => shift(wake, HALF);
 
 export function nextTime({ hour, minute }: Time, now: number): number {
   const at = new Date(now);
@@ -50,27 +59,44 @@ function previousTime({ hour, minute }: Time, now: number): number {
  */
 export function currentDawn(settings: Settings, now: number): Dawn | null {
   if (!settings.enabled) return null;
-  const startedAt = previousTime(settings, now);
-  const duration = settings.length * MINUTE;
+  const startedAt = previousTime(startOf(settings), now);
   if (startedAt < settings.armedAt || startedAt <= settings.endedAt) return null;
-  if (now - startedAt >= duration + HOLD) return null;
-  return { startedAt, duration, preview: false };
+  const dawn = { startedAt, duration: HALF * MINUTE, preview: false };
+  return isOver(dawn, now) ? null : dawn;
+}
+
+export function isOver(dawn: Dawn, now: number): boolean {
+  return now - dawn.startedAt >= 2 * dawn.duration;
 }
 
 export function previewDawn(now: number): Dawn {
-  return { startedAt: now, duration: MINUTE, preview: true };
+  // Up and back down in one minute.
+  return { startedAt: now, duration: MINUTE / 2, preview: true };
 }
 
-export function progressOf(dawn: Dawn, now: number): number {
-  return Math.min(1, Math.max(0, (now - dawn.startedAt) / dawn.duration));
-}
+/** Where things rest after the peak: enough to wake up to, not enough to push. */
+const SETTLED = { glow: 0.8, intensity: 0.55 };
 
-export function untilText(ms: number): string {
-  const total = Math.max(1, Math.ceil(ms / MINUTE));
-  const hours = Math.floor(total / 60);
-  const minutes = total % 60;
-  if (hours === 0) return `${minutes} min`;
-  return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
+/**
+ * The shape of the morning: up from nothing, a short peak that nudges you awake,
+ * then down to a gentler level that fades out at the very end. `glow` is how far the
+ * light has spread; `intensity` drives screen brightness and sound;
+ * `warmth` takes the colours from night blue to gold on the way up, and leaves them there.
+ */
+export function dawnAt(dawn: Dawn, now: number): { glow: number; intensity: number; warmth: number } {
+  const climbs = Math.max(0, (now - dawn.startedAt) / dawn.duration);
+  if (climbs < 1) {
+    return { glow: climbs, intensity: climbs, warmth: climbs };
+  }
+  // Holds the peak for a tenth of the climb, then takes half a climb to ease down.
+  const x = Math.min(1, Math.max(0, (climbs - 1.1) / 0.5));
+  const eased = x * x * (3 - 2 * x);
+  const left = Math.min(1, Math.max(0, (2 - climbs) / 0.15));
+  return {
+    glow: left * (1 - (1 - SETTLED.glow) * eased),
+    intensity: left * (1 - (1 - SETTLED.intensity) * eased),
+    warmth: 1,
+  };
 }
 
 export function clockText({ hour, minute }: Time, uses24h: boolean): string {
@@ -78,3 +104,6 @@ export function clockText({ hour, minute }: Time, uses24h: boolean): string {
   if (uses24h) return `${String(hour).padStart(2, '0')}:${mm}`;
   return `${hour % 12 || 12}:${mm} ${hour < 12 ? 'AM' : 'PM'}`;
 }
+
+/** From turning on until the menu has given way to the black night screen. */
+export const NIGHT_AFTER = 30_000;

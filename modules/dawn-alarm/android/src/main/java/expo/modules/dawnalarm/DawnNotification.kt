@@ -64,6 +64,8 @@ internal object DawnNotification {
       channel.setSound(null, null)
       channel.enableVibration(false)
     }
+    // Only takes effect with Do Not Disturb access; then alarms get through whatever its rules.
+    channel.setBypassDnd(true)
     manager(context).createNotificationChannel(channel)
   }
 }

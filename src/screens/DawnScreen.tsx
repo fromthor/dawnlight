@@ -1,81 +1,131 @@
-import { useCalendars } from 'expo-localization';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { Easing, ReduceMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { restoreScreenBrightness, setScreenBrightness } from '../brightness';
 import { Glow } from '../components/Glow';
-import { clockText, progressOf, type Dawn } from '../dawn';
+import { ButtonFace, COUNTDOWN, labelStyle, useLabelFade } from '../components/MainButton';
+import { BUTTON_BOTTOM } from '../components/menuLayout';
+import { dawnAt, type Dawn } from '../dawn';
 import { startSound } from '../sound';
-import { colors } from '../theme';
 
-const CONTROLS_FOR = 6000;
+/** A shorter touch only shows the button. */
+const HOLD_AFTER = 200;
+const BUTTON_FOR = 6_000;
+/** How long the light and sound take to die once stopped. */
+const DIE = 3_000;
 
-/** Black to full morning light, with sound rising alongside. */
+/** Black and silent, up to a bright peak at the wake-up time, then gently back down. */
 export function DawnScreen({ dawn, onEnd }: { dawn: Dawn; onEnd: () => void }) {
   useKeepAwake();
-  const uses24h = useCalendars()[0]?.uses24hourClock ?? true;
-  const [touched, setTouched] = useState(0);
-  const [controls, setControls] = useState(false);
-  const progressAt = useCallback((now: number) => progressOf(dawn, now), [dawn]);
+  const [button, setButton] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stoppedAt = useRef<number | null>(null);
+  const warmth = useSharedValue(0);
+  const dying = useSharedValue(0);
+  const held = useSharedValue(0);
+  const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const fade = useLabelFade(dying);
+  const progressAt = useCallback((now: number) => dawnAt(dawn, now).glow, [dawn]);
 
   useEffect(() => {
     const sound = startSound();
     const update = () => {
-      const p = progressOf(dawn, Date.now());
-      sound.setProgress(p);
-      setScreenBrightness(0.02 + 0.98 * p);
+      const now = Date.now();
+      const { intensity, ...light } = dawnAt(dawn, now);
+      const gone = stoppedAt.current == null ? 0 : Math.min(1, (now - stoppedAt.current) / DIE);
+      warmth.set(light.warmth);
+      sound.setIntensity(intensity * (1 - gone));
+      setScreenBrightness(intensity);
     };
     update();
-    const timer = setInterval(update, dawn.preview ? 200 : 1000);
+    const timer = setInterval(update, 200);
     return () => {
       clearInterval(timer);
       sound.stop();
       restoreScreenBrightness();
     };
-  }, [dawn]);
+  }, [dawn, warmth]);
+
+  const stop = useCallback(() => {
+    if (stoppedAt.current != null) return;
+    stoppedAt.current = Date.now();
+    setStopping(true);
+    dying.set(
+      withTiming(1, { duration: DIE, easing: Easing.linear, reduceMotion: ReduceMotion.Never })
+    );
+  }, [dying]);
+
+  useEffect(() => {
+    if (!stopping) return;
+    const timer = setTimeout(onEnd, DIE);
+    return () => clearTimeout(timer);
+  }, [stopping, onEnd]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onEnd();
+      stop();
       return true;
     });
     return () => back.remove();
-  }, [onEnd]);
+  }, [stop]);
 
   useEffect(() => {
-    if (!controls) return;
-    const timer = setTimeout(() => setControls(false), CONTROLS_FOR);
+    if (!button || holding || stopping) return;
+    const timer = setTimeout(() => setButton(false), BUTTON_FOR);
     return () => clearTimeout(timer);
-  }, [controls, touched]);
+  }, [button, holding, stopping]);
 
-  const now = new Date();
+  useEffect(() => () => clearTimeout(holdTimer.current), []);
+
+  const pressIn = () => {
+    if (stopping) return;
+    setButton(true);
+    setHolding(true);
+    holdTimer.current = setTimeout(() => {
+      held.set(
+        withTiming(1, {
+          duration: COUNTDOWN,
+          easing: Easing.linear,
+          reduceMotion: ReduceMotion.Never,
+        })
+      );
+      holdTimer.current = setTimeout(() => {
+        held.set(withTiming(0, { duration: 300 }));
+        stop();
+      }, COUNTDOWN);
+    }, HOLD_AFTER);
+  };
+
+  const pressOut = () => {
+    clearTimeout(holdTimer.current);
+    setHolding(false);
+    held.set(withTiming(0, { duration: 300 }));
+  };
+
   return (
     <View style={styles.fill}>
-      <Glow progressAt={progressAt} animated />
+      <Glow progressAt={progressAt} warmth={warmth} nightfall={dying} />
       <Pressable
         style={styles.fill}
         accessibilityRole="button"
-        accessibilityLabel="Show sunrise controls"
-        onPress={() => {
-          setControls(true);
-          setTouched((n) => n + 1);
-        }}
+        accessibilityLabel="Hold to stop"
+        accessibilityActions={[{ name: 'activate' }]}
+        onAccessibilityAction={stop}
+        onPressIn={pressIn}
+        onPressOut={pressOut}
       />
-      {controls && (
-        <View style={styles.controls}>
-          <View style={styles.panel}>
-            <Text style={styles.time}>
-              {clockText({ hour: now.getHours(), minute: now.getMinutes() }, uses24h)}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onEnd}
-              style={({ pressed }) => [styles.stop, pressed && styles.pressed]}
-            >
-              <Text style={styles.stopText}>{dawn.preview ? 'End preview' : 'I’m awake'}</Text>
-            </Pressable>
-          </View>
+      {button && (
+        <View style={styles.button}>
+          <ButtonFace held={held}>
+            <Animated.View style={fade}>
+              <Text selectable={false} style={labelStyle}>
+                Hold to stop
+              </Text>
+            </Animated.View>
+          </ButtonFace>
         </View>
       )}
     </View>
@@ -84,29 +134,13 @@ export function DawnScreen({ dawn, onEnd }: { dawn: Dawn; onEnd: () => void }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: 'transparent' },
-  controls: {
-    ...StyleSheet.absoluteFill,
+  // Right where the menu's button is. It only shows the countdown: the whole screen is held.
+  button: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: BUTTON_BOTTOM,
     alignItems: 'center',
-    justifyContent: 'center',
-    pointerEvents: 'box-none',
+    pointerEvents: 'none',
   },
-  // Dark enough to read at every stage, from black screen to full light.
-  panel: {
-    alignItems: 'center',
-    paddingHorizontal: 36,
-    paddingTop: 20,
-    paddingBottom: 28,
-    borderRadius: 36,
-    backgroundColor: 'rgba(42, 20, 5, 0.82)',
-  },
-  time: { fontSize: 60, fontWeight: '200', color: colors.cream, marginBottom: 16 },
-  stop: {
-    minHeight: 56,
-    justifyContent: 'center',
-    paddingHorizontal: 40,
-    borderRadius: 28,
-    backgroundColor: colors.amber,
-  },
-  stopText: { fontSize: 18, fontWeight: '600', color: colors.ink },
-  pressed: { opacity: 0.7 },
 });

@@ -16,8 +16,8 @@ class DawnAlarmModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("DawnAlarm")
 
-    Function("schedule") { hour: Int, minute: Int ->
-      DawnScheduler.schedule(context, hour, minute)
+    Function("schedule") { hour: Int, minute: Int, quiet: Boolean ->
+      DawnScheduler.schedule(context, hour, minute, quiet)
     }
 
     Function("cancel") {
@@ -44,6 +44,18 @@ class DawnAlarmModule : Module() {
             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         )
       }
+    }
+
+    Function("canQuiet") {
+      DawnQuiet.isAllowed(context)
+    }
+
+    Function("openQuietSettings") {
+      open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+    }
+
+    Function("endQuiet") {
+      DawnQuiet.end(context)
     }
 
     Function("begin") {

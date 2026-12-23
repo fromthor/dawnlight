@@ -6,13 +6,13 @@ const smooth = (x: number) => {
   return c * c * (3 - 2 * c);
 };
 
-/** The forest comes first and leads; music slips in underneath a fifth of the way through. */
+/** The forest comes first and leads; music slips in underneath a fifth of the way up. */
 const LEVELS = {
-  forest: (p: number) => 0.02 + 0.93 * p ** 1.5,
+  forest: (p: number) => 0.95 * p ** 1.5,
   music: (p: number) => 0.55 * smooth((p - 0.2) / 0.8),
 };
 
-/** Starts both loops at silence. Call `setProgress` as the light grows, then `stop`. */
+/** Starts both loops at silence. Call `setIntensity` as the light changes, then `stop`. */
 export function startSound() {
   setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'doNotMix' }).catch(() => {});
 
@@ -27,7 +27,7 @@ export function startSound() {
   let stopped = false;
 
   return {
-    setProgress(p: number) {
+    setIntensity(p: number) {
       if (stopped) return;
       forest.volume = LEVELS.forest(p);
       music.volume = LEVELS.music(p);

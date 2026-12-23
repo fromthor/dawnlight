@@ -3,19 +3,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, StyleSheet, View } from 'react-native';
 
 import * as alarm from './alarm';
-import { currentDawn, previewDawn, type Dawn, type Settings } from './dawn';
+import { currentDawn, isOver, NIGHT_AFTER, nextTime, previewDawn, startOf, type Dawn, type Settings } from './dawn';
+import { guideFor } from './guides';
 import { BedsideScreen } from './screens/BedsideScreen';
 import { DawnScreen } from './screens/DawnScreen';
 import { HomeScreen } from './screens/HomeScreen';
+import { SettingsGuide } from './screens/SettingsGuide';
 import { useSettings } from './useSettings';
 
-const PREVIEW_HOLD = 15_000;
+/** An alarm left on from yesterday only brings the night back this close to its sunrise. */
+const EVENING = 12 * 60 * 60_000;
 
 export default function App() {
   const { settings, save } = useSettings();
   const [dawn, setDawn] = useState<Dawn | null>(null);
   const [bedside, setBedside] = useState(false);
-  const [problem, setProblem] = useState<alarm.AlarmProblem>(null);
+  const [nightComing, setNightComing] = useState(false);
+  const [justTurnedOn, setJustTurnedOn] = useState(false);
+  // Null until they have been looked up.
+  const [problems, setProblems] = useState<alarm.AlarmProblem[] | null>(null);
+  const [guide, setGuide] = useState<alarm.AlarmProblem | null>(null);
   const dawnRef = useRef<Dawn | null>(null);
 
   const show = useCallback((next: Dawn | null) => {
@@ -27,10 +34,32 @@ export default function App() {
     if (dawnRef.current?.preview === false) {
       save({ endedAt: Date.now() });
       setBedside(false);
+      setJustTurnedOn(false);
+      alarm.morningOver();
     }
     show(null);
     alarm.dawnEnded();
   }, [save, show]);
+
+  const closeGuide = useCallback(() => setGuide(null), []);
+
+  const apply = useCallback(async (next: Settings) => {
+    try {
+      const start = startOf(next);
+      if (next.enabled) await alarm.arm(start.hour, start.minute);
+      else await alarm.disarm();
+      setProblems(await alarm.findProblems());
+    } catch (error) {
+      // An alarm that looks set but isn't is the worst outcome, so turn it off and say so.
+      if (next.enabled) save({ enabled: false });
+      setBedside(false);
+      Alert.alert('The alarm could not be set', String(error));
+    }
+  }, [save]);
+
+  useEffect(() => {
+    alarm.findProblems().then(setProblems);
+  }, []);
 
   // The clock decides: start a sunrise that is due, end one that has run its course.
   useEffect(() => {
@@ -43,7 +72,7 @@ export default function App() {
       if (due && (!showing || showing.preview)) {
         show(due);
         alarm.dawnStarted();
-      } else if (showing?.preview && now > showing.startedAt + showing.duration + PREVIEW_HOLD) {
+      } else if (showing?.preview && isOver(showing, now)) {
         endDawn();
       } else if (showing && !showing.preview && !due) {
         endDawn();
@@ -58,58 +87,90 @@ export default function App() {
     const timer = setInterval(check, 1000);
     const appState = AppState.addEventListener('change', () => {
       refresh();
-      if (settings.enabled) alarm.findProblem().then(setProblem);
+      // Back from system settings, where a permission may have changed.
+      if (AppState.currentState === 'active') apply(settings);
     });
     return () => {
       clearInterval(timer);
       appState.remove();
     };
-  }, [settings, show, endDawn]);
+  }, [settings, show, endDawn, apply]);
 
-  const apply = useCallback(async (next: Settings) => {
-    try {
-      if (next.enabled) await alarm.arm(next.hour, next.minute);
-      else await alarm.disarm();
-      setProblem(next.enabled ? await alarm.findProblem() : null);
-    } catch (error) {
-      // An alarm that looks set but isn't is the worst outcome, so turn it off and say so.
-      if (next.enabled) save({ enabled: false });
-      setBedside(false);
-      Alert.alert('The alarm could not be set', String(error));
+  const changeTime = (hour: number, minute: number) => {
+    apply(save({ hour, minute, armedAt: Date.now(), endedAt: 0 }));
+  };
+
+  const fix = async (problem: alarm.AlarmProblem) => {
+    // Nothing reports back on this one, so a visit counts.
+    if (problem === 'dnd' && !alarm.canSwitchDnd) save({ dnd: true });
+    if (problem === 'notifications') {
+      await alarm.askPermission().catch(() => {});
+      const left = await alarm.findProblems();
+      setProblems(left);
+      if (!left.includes(problem)) return;
     }
-  }, [save]);
-
-  const change = (update: Partial<Settings>) => {
-    const next = save({ ...update, armedAt: Date.now(), endedAt: 0 });
-    if (next.enabled) apply(next);
+    if (guideFor(problem)) setGuide(problem);
+    else alarm.openSettingsFor(problem);
   };
 
   const turnOn = async () => {
-    if (!alarm.canWakePhone) setBedside(true);
     const next = save({ enabled: true, armedAt: Date.now(), endedAt: 0 });
+    setJustTurnedOn(true);
     await alarm.askPermission().catch(() => {});
     await apply(next);
   };
 
   const turnOff = () => {
+    setBedside(false);
     apply(save({ enabled: false }));
   };
+
+  const video = guide && guideFor(guide);
+
+  // Bedtime: go dark by itself, unless the user is still busy with something.
+  const waiting = settings?.enabled && !bedside && !dawn && !video;
+  useEffect(() => {
+    if (!waiting) return;
+    const check = () => {
+      if (justTurnedOn || nextTime(startOf(settings), Date.now()) - Date.now() < EVENING) {
+        setNightComing(true);
+      }
+    };
+    const soon = setTimeout(check, 0);
+    const timer = setInterval(check, 1000);
+    return () => {
+      clearTimeout(soon);
+      clearInterval(timer);
+      setNightComing(false);
+    };
+  }, [waiting, justTurnedOn, settings]);
+
+  useEffect(() => {
+    if (!nightComing) return;
+    const timer = setTimeout(() => setBedside(true), NIGHT_AFTER);
+    return () => clearTimeout(timer);
+  }, [nightComing]);
 
   let screen = null;
   if (dawn) {
     screen = <DawnScreen key={dawn.startedAt} dawn={dawn} onEnd={endDawn} />;
   } else if (settings && bedside && settings.enabled) {
-    screen = <BedsideScreen settings={settings} onExit={() => setBedside(false)} />;
+    screen = <BedsideScreen onTurnOff={turnOff} onExit={() => setBedside(false)} />;
   } else if (settings) {
     screen = (
       <HomeScreen
         settings={settings}
-        problem={problem}
-        onChange={change}
+        problems={problems}
+        nightComing={nightComing}
+        onTime={changeTime}
+        onFix={fix}
         onTurnOn={turnOn}
         onTurnOff={turnOff}
-        onBedside={() => setBedside(true)}
-        onPreview={() => show(previewDawn(Date.now()))}
+        onPreview={() => {
+          show(previewDawn(Date.now()));
+          // Makes sure it can be heard, just like the real one.
+          alarm.dawnStarted();
+        }}
       />
     );
   }
@@ -118,6 +179,9 @@ export default function App() {
     <View style={styles.root}>
       <StatusBar style="light" hidden={dawn != null || bedside} />
       {screen}
+      {guide && video && !dawn && (
+        <SettingsGuide problem={guide} video={video} onDone={closeGuide} />
+      )}
     </View>
   );
 }

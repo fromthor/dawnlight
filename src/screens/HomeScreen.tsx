@@ -1,229 +1,210 @@
+import { Anton_400Regular } from '@expo-google-fonts/anton/400Regular';
+import { useFonts } from 'expo-font';
 import { useCalendars } from 'expo-localization';
-import { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
-import { canWakePhone, openSettingsFor, type AlarmProblem } from '../alarm';
+import { canSwitchDnd, mustStayOpen, type AlarmProblem } from '../alarm';
+import { Checklist } from '../components/Checklist';
 import { Glow } from '../components/Glow';
-import { TimeWheel } from '../components/TimeWheel';
-import { LENGTHS, nextTime, untilText, type Settings } from '../dawn';
+import { MainButton } from '../components/MainButton';
+import { BUTTON_BOTTOM, BUTTON_HEIGHT } from '../components/menuLayout';
+import { Title } from '../components/Title';
+import { WakeClock } from '../components/WakeClock';
+import { clockText, endOf, NIGHT_AFTER, startOf, type Settings } from '../dawn';
 import { colors } from '../theme';
+import { usePluggedIn } from '../usePluggedIn';
 
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-
-const stillGlow = () => 0.22;
-
-const PROBLEMS = {
-  notifications: 'Dawnlight needs notifications allowed to turn on your screen.',
-  'full-screen': 'Dawnlight needs permission to open full screen while your phone is locked.',
-};
+/** How long the glow takes to spread and die before a preview, and the black after it. */
+const SPREAD = 3_500;
+const PAUSE = 400;
 
 type Props = {
   settings: Settings;
-  problem: AlarmProblem;
-  onChange: (update: Partial<Settings>) => void;
+  problems: AlarmProblem[] | null;
+  /** The countdown to the night screen is running. */
+  nightComing: boolean;
+  onTime: (hour: number, minute: number) => void;
+  onFix: (problem: AlarmProblem) => void;
   onTurnOn: () => void;
   onTurnOff: () => void;
-  onBedside: () => void;
   onPreview: () => void;
 };
 
 export function HomeScreen({
   settings,
-  problem,
-  onChange,
+  problems,
+  nightComing,
+  onTime,
+  onFix,
   onTurnOn,
   onTurnOff,
-  onBedside,
   onPreview,
 }: Props) {
   const uses24h = useCalendars()[0]?.uses24hourClock ?? true;
   const { enabled } = settings;
-  const hours = HOURS.map((h) => (uses24h ? String(h).padStart(2, '0') : String(h % 12 || 12)));
+  const pluggedIn = usePluggedIn();
+  const waking = useSharedValue(0);
+  const nightfall = useSharedValue(0);
+  const [leaving, setLeaving] = useState(false);
+  const dark = nightComing || leaving;
+  useEffect(() => {
+    nightfall.set(
+      dark
+        ? withTiming(1, {
+            duration: leaving ? SPREAD : NIGHT_AFTER,
+            easing: Easing.linear,
+            reduceMotion: ReduceMotion.Never,
+          })
+        : withTiming(0, { duration: 900, easing: Easing.out(Easing.cubic) })
+    );
+  }, [dark, leaving, nightfall]);
+  // Changes with every render of the app, which shouldn't restart the wait.
+  const preview = useEffectEvent(onPreview);
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => preview(), SPREAD + PAUSE);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+
+  // The menu gives way as the glow spreads over it.
+  const fade = useAnimatedStyle(() => ({
+    opacity: 1 - Math.min(1, Math.max(0, (nightfall.get() - 0.15) / 0.35)),
+  }));
+  // Once it can't be seen, it can't be tapped either.
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    if (!dark) return;
+    const timer = setTimeout(() => setCovered(true), (leaving ? SPREAD : NIGHT_AFTER) * 0.4);
+    return () => {
+      clearTimeout(timer);
+      setCovered(false);
+    };
+  }, [dark, leaving]);
+
+  const quiet = canSwitchDnd ? problems != null && !problems.includes('dnd') : settings.dnd;
+  const wakeProblem = problems?.find((problem) => problem !== 'dnd');
+  const checks = [
+    {
+      label: 'Do Not Disturb',
+      done: quiet,
+      onFix: quiet ? undefined : () => onFix('dnd'),
+    },
+    {
+      label: mustStayOpen ? 'Screen stays on' : 'Screen can wake up',
+      done: problems != null && !wakeProblem,
+      onFix: wakeProblem && (() => onFix(wakeProblem)),
+    },
+    { label: 'Plugged in', done: pluggedIn },
+  ];
+  const ready = checks.every((check) => check.done);
+  const lit = enabled || ready;
+  const [title, setTitle] = useState<{ y: number; width: number }>();
+  const [titleReady] = useFonts({ Anton_400Regular });
 
   return (
     <View style={styles.fill}>
-      <Glow progressAt={stillGlow} />
-      <ScrollView contentContainerStyle={styles.content} alwaysBounceVertical={false}>
-        <Text style={styles.title} accessibilityRole="header">
-          Dawnlight
-        </Text>
-
+      {/* Behind the text, so that stays white. */}
+      <Glow
+        asleep={!enabled}
+        waking={waking}
+        level={lit ? 0.72 : 0.45}
+        title={titleReady ? title : undefined}
+        nightfall={nightfall}
+      />
+      <Animated.View style={[styles.menu, covered && styles.covered, fade]}>
+        <View
+          style={[styles.titleBox, !titleReady && styles.hidden]}
+          onLayout={({ nativeEvent: { layout } }) =>
+            setTitle({ y: layout.y + layout.height / 2, width: layout.width })
+          }
+        >
+          <Title style={styles.title} />
+        </View>
         <View style={styles.middle}>
-          <View style={styles.time}>
-            <TimeWheel
-              key={String(uses24h)}
-              label="Hour"
-              values={hours}
-              index={settings.hour}
-              onChange={(hour) => onChange({ hour })}
-            />
-            <Text style={styles.colon} allowFontScaling={false}>
-              :
-            </Text>
-            <TimeWheel
-              label="Minute"
-              values={MINUTES}
-              index={settings.minute}
-              onChange={(minute) => onChange({ minute })}
-            />
-            {!uses24h && <Text style={styles.period}>{settings.hour < 12 ? 'AM' : 'PM'}</Text>}
+          <View style={styles.clocks}>
+            <SideClock label="Starts at" text={clockText(startOf(settings), uses24h)} />
+            <WakeClock time={settings} uses24h={uses24h} onChange={onTime} />
+            <SideClock label="Ends at" text={clockText(endOf(settings), uses24h)} />
           </View>
-          <Status settings={settings} />
+          <Checklist checks={checks} />
         </View>
-
-        <View style={styles.lengths} accessibilityRole="radiogroup" accessibilityLabel="Sunrise length">
-          {LENGTHS.map((length) => {
-            const selected = length === settings.length;
-            return (
-              <Pressable
-                key={length}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
-                aria-checked={selected}
-                onPress={() => onChange({ length })}
-                style={[styles.length, selected && styles.lengthSelected]}
-              >
-                <Text style={[styles.lengthText, selected && styles.lengthTextSelected]}>
-                  {length} min
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {enabled && problem && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => openSettingsFor(problem)}
-            style={styles.problem}
-          >
-            <Text style={styles.problemText}>{PROBLEMS[problem]}</Text>
-            <Text style={styles.problemAction}>Open settings</Text>
-          </Pressable>
-        )}
-
-        {canWakePhone ? (
-          <Button
-            label={enabled ? 'Turn off' : 'Turn on'}
-            quiet={enabled}
-            onPress={enabled ? onTurnOff : onTurnOn}
-          />
-        ) : (
-          <Button label="Start the night" onPress={enabled ? onBedside : onTurnOn} />
-        )}
-        <View style={styles.links}>
-          <Link label="Preview in 1 minute" onPress={onPreview} />
-          {!canWakePhone && enabled && <Link label="Turn off" onPress={onTurnOff} />}
-        </View>
-      </ScrollView>
+      </Animated.View>
+      <View style={styles.button}>
+        <MainButton
+          label={enabled ? 'Turn off' : 'Turn on'}
+          disabled={!lit}
+          waking={waking}
+          nightfall={nightfall}
+          onPress={leaving ? () => {} : enabled ? onTurnOff : onTurnOn}
+          onHold={() => setLeaving(true)}
+        />
+      </View>
     </View>
   );
 }
 
-function Status({ settings }: { settings: Settings }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  if (!settings.enabled) {
-    return <Text style={styles.status}>The light starts at this time and fills the room slowly.</Text>;
-  }
-  const until = untilText(nextTime(settings, now) - now);
+function SideClock({ label, text }: { label: string; text: string }) {
   return (
-    <Text style={styles.status}>
-      {canWakePhone
-        ? `Sunrise in ${until}, and every morning after. You can lock your phone.`
-        : `Sunrise in ${until}. Keep Dawnlight open tonight.`}
-    </Text>
-  );
-}
-
-function Button({ label, quiet, onPress }: { label: string; quiet?: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.button, quiet && styles.buttonQuiet, pressed && styles.pressed]}
-    >
-      <Text style={[styles.buttonText, quiet && styles.buttonTextQuiet]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function Link({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.link, pressed && styles.pressed]}
-    >
-      <Text style={styles.linkText}>{label}</Text>
-    </Pressable>
+    <View style={styles.side} accessible accessibilityLabel={`${label} ${text}`}>
+      <Text style={styles.sideLabel} maxFontSizeMultiplier={1.2}>
+        {label}
+      </Text>
+      <Text style={styles.sideTime} maxFontSizeMultiplier={1.2} numberOfLines={1}>
+        {text}
+      </Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  content: {
-    flexGrow: 1,
+  menu: {
+    flex: 1,
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
-    paddingHorizontal: 36,
-    paddingTop: Platform.OS === 'web' ? 56 : 84,
-    paddingBottom: 48,
+    paddingHorizontal: 32,
+    // The title brings room of its own for its glow.
+    paddingTop: Platform.OS === 'web' ? 30 : 66,
+    paddingBottom: BUTTON_BOTTOM + BUTTON_HEIGHT,
   },
-  title: { fontSize: 20, fontWeight: '500', color: colors.cream, textAlign: 'center' },
-  middle: { flexGrow: 1, justifyContent: 'center', paddingVertical: 16 },
-  time: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  colon: { fontSize: 64, fontWeight: '200', color: colors.cream, marginBottom: 10 },
-  period: { fontSize: 20, color: colors.cream, width: 34 },
-  status: {
-    fontSize: 16,
-    lineHeight: 23,
-    minHeight: 46,
-    color: colors.creamMuted,
-    textAlign: 'center',
-    marginTop: 8,
-  },
-  lengths: { flexDirection: 'row', gap: 8, marginBottom: 20 },
-  length: {
+  covered: { pointerEvents: 'none' },
+  middle: {
     flex: 1,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.creamFaint,
+    // The same space over and under the checklist.
+    justifyContent: 'space-evenly',
   },
-  lengthSelected: { borderColor: colors.amber, backgroundColor: 'rgba(255, 180, 84, 0.16)' },
-  lengthText: { fontSize: 14, color: colors.creamMuted },
-  lengthTextSelected: { color: colors.cream, fontWeight: '600' },
-  problem: {
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    borderWidth: 1,
-    borderColor: colors.amber,
-  },
-  problemText: { fontSize: 15, lineHeight: 21, color: colors.cream },
-  problemAction: { fontSize: 15, fontWeight: '600', color: colors.amber, marginTop: 6 },
   button: {
-    minHeight: 58,
-    borderRadius: 29,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: BUTTON_BOTTOM,
+    alignItems: 'center',
+    pointerEvents: 'box-none',
+  },
+  title: {
+    fontFamily: 'Anton_400Regular',
+    fontSize: 30,
+    lineHeight: 46,
+    textAlign: 'center',
+  },
+  titleBox: { alignSelf: 'center' },
+  hidden: { opacity: 0 },
+  clocks: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.amber,
+    gap: 12,
   },
-  buttonQuiet: { backgroundColor: 'rgba(0, 0, 0, 0.5)', borderWidth: 1, borderColor: colors.cream },
-  buttonText: { fontSize: 18, fontWeight: '600', color: colors.ink },
-  buttonTextQuiet: { color: colors.cream },
-  pressed: { opacity: 0.7 },
-  links: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 8 },
-  link: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  linkText: { fontSize: 16, color: colors.cream },
+  side: { flex: 1, alignItems: 'center' },
+  sideLabel: { fontSize: 13, color: colors.white },
+  sideTime: { fontSize: 18, color: colors.white, marginTop: 2, fontVariant: ['tabular-nums'] },
 });

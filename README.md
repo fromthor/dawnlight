@@ -1,8 +1,9 @@
 # Dawnlight
 
-A summer morning for dark winters. Pick a time; at that time the screen starts black,
-yellow and orange light grows in from the edges until it fills the room, and forest
-sounds and quiet music rise with it.
+A summer morning for dark winters. Pick when to wake up. Fifteen minutes before, the screen starts black,
+a small glow appears near the bottom and spreads, from blue to gold, until it fills the room, and forest sounds and
+quiet music rise with them. It peaks at your wake-up time, then eases down
+and fades out fifteen minutes after.
 
 ## Run it
 
@@ -13,20 +14,30 @@ npx expo start         # Expo Go: everything except waking a locked phone
 npm run web            # quick look in a browser
 ```
 
-"Preview in 1 minute" plays the whole sunrise sped up.
+Hold the "Turn on" button for a few seconds to preview the whole sunrise in one minute.
+
+"Turn on" works once everything on the bedtime checklist is ticked. After 30 seconds the
+screen goes black and stays on until the sunrise, so leave the phone plugged in.
+Tapping the black screen turns Dawnlight off. During a sunrise, hold a
+finger anywhere on the screen for a few seconds to end it.
 
 ## How it wakes the phone
 
 - **Android** (installed build): a native alarm in `modules/dawn-alarm` turns the screen
   on and opens the sunrise over the lock screen, every day until turned off. It survives
   clock changes, and restarts once the phone has been unlocked again. It raises media volume to half if it was lower, and puts it
-  back afterwards.
-- **iPhone and Expo Go**: apps can't turn the screen on by themselves here. "Start the night" keeps
-  the app open on a dimmed black screen until the sunrise. Leave the phone plugged in, and
-  check its volume. On iPhone a notification fires as a backup if the app was closed.
+  back afterwards. With access granted, it can also switch Do Not Disturb on for the night.
+- **iPhone and Expo Go**: apps can't turn the screen on by themselves here. The app has to stay open on
+  its black screen all night. Check the volume, and turn on Do Not Disturb yourself. On iPhone a notification fires as a backup if the app was closed.
 
 The sunrise is worked out from the clock and saved settings (`src/dawn.ts`), so reopening
 the app halfway through picks up where it should be.
+
+## Settings videos
+
+When the app opens the phone's settings, a short video floats on top showing what to tap.
+The steps and their timing are at the top of `scripts/make-guides.mjs`; run
+`npm run make:guides` after changing them.
 
 ## Sounds
 

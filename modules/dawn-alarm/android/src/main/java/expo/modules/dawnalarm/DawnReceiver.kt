@@ -8,6 +8,7 @@ import android.os.PowerManager
 class DawnReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action == DawnScheduler.ACTION_FIRE) {
+      DawnQuiet.onDawn(context)
       // Holds the CPU until the activity is up and keeping the screen on itself.
       (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dawnlight:alarm")
@@ -19,6 +20,7 @@ class DawnReceiver : BroadcastReceiver() {
       }
     }
     // Fired: queue tomorrow. Reboot, update or clock change: put the alarm back.
+    // Quiet hours starting or ending: scheduling works out which.
     DawnScheduler.scheduleSaved(context)
   }
 }

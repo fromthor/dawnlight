@@ -11,15 +11,18 @@ internal object DawnScheduler {
   const val ACTION_FIRE = "expo.modules.dawnalarm.FIRE"
   const val EXTRA_DAWN = "dawnAlarm"
 
-  private fun prefs(context: Context) =
+  fun prefs(context: Context) =
     context.getSharedPreferences("dawn-alarm", Context.MODE_PRIVATE)
 
-  fun schedule(context: Context, hour: Int, minute: Int) {
-    prefs(context).edit().putInt("hour", hour).putInt("minute", minute).apply()
+  fun schedule(context: Context, hour: Int, minute: Int, quiet: Boolean) {
+    prefs(context).edit()
+      .putInt("hour", hour).putInt("minute", minute).putBoolean("quiet", quiet)
+      .apply()
     scheduleSaved(context)
   }
 
   fun cancel(context: Context) {
+    DawnQuiet.stop(context)
     prefs(context).edit().clear().apply()
     alarms(context).cancel(firePendingIntent(context))
   }
@@ -33,6 +36,7 @@ internal object DawnScheduler {
       AlarmManager.AlarmClockInfo(at, openAppPendingIntent(context, dawn = false)),
       firePendingIntent(context)
     )
+    if (saved.getBoolean("quiet", false)) DawnQuiet.refresh(context, at) else DawnQuiet.stop(context)
   }
 
   private fun next(hour: Int, minute: Int): Long {
@@ -46,7 +50,7 @@ internal object DawnScheduler {
     return at.timeInMillis
   }
 
-  private fun alarms(context: Context) =
+  fun alarms(context: Context) =
     context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
   private fun firePendingIntent(context: Context): PendingIntent =

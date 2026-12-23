@@ -1,7 +1,7 @@
 export const colors = {
-  cream: '#FFE9CC',
-  creamMuted: 'rgba(255, 233, 204, 0.72)',
-  creamFaint: 'rgba(255, 233, 204, 0.28)',
+  white: '#fff',
+  whiteMuted: 'rgba(255, 255, 255, 0.75)',
+  whiteFaint: 'rgba(255, 255, 255, 0.3)',
   amber: '#FFB454',
   ink: '#2A1405',
 };

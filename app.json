@@ -48,7 +48,47 @@
       ],
       "expo-localization",
       "expo-asset",
-      "./plugins/with-short-native-paths"
+      "./plugins/with-short-native-paths",
+      [
+        "@react-native-community/datetimepicker",
+        {
+          "android": {
+            "timePicker": {
+              "background": {
+                "light": "#1C1510",
+                "dark": "#1C1510"
+              },
+              "headerBackground": {
+                "light": "#2A1F16",
+                "dark": "#2A1F16"
+              },
+              "numbersBackgroundColor": {
+                "light": "#2A1F16",
+                "dark": "#2A1F16"
+              },
+              "numbersSelectorColor": {
+                "light": "#FFB454",
+                "dark": "#FFB454"
+              },
+              "numbersTextColor": {
+                "light": "#FFE9CC",
+                "dark": "#FFE9CC"
+              },
+              "numbersInnerTextColor": {
+                "light": "#CDB99F",
+                "dark": "#CDB99F"
+              }
+            }
+          }
+        }
+      ],
+      [
+        "expo-video",
+        {
+          "supportsPictureInPicture": true
+        }
+      ],
+      "expo-font"
     ]
   }
 }
