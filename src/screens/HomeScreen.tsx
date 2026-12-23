@@ -2,34 +2,37 @@ import { Anton_400Regular } from '@expo-google-fonts/anton/400Regular';
 import { useFonts } from 'expo-font';
 import { useCalendars } from 'expo-localization';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
+  FadeIn,
+  FadeOut,
   ReduceMotion,
   useAnimatedStyle,
-  useSharedValue,
+  withDelay,
   withTiming,
 } from 'react-native-reanimated';
 
 import { canSwitchDnd, mustStayOpen, type AlarmProblem } from '../alarm';
 import { Checklist } from '../components/Checklist';
-import { Glow } from '../components/Glow';
-import { MainButton } from '../components/MainButton';
-import { BUTTON_BOTTOM, BUTTON_HEIGHT } from '../components/menuLayout';
-import { Title } from '../components/Title';
+import { GlowButton } from '../components/GlowButton';
 import { WakeClock } from '../components/WakeClock';
-import { clockText, endOf, NIGHT_AFTER, startOf, type Settings } from '../dawn';
+import { clockText, DIE, endOf, GROW, NIGHT_AFTER, startOf, type Settings } from '../dawn';
+import type { Light } from '../light';
 import { colors } from '../theme';
 import { usePluggedIn } from '../usePluggedIn';
 
-/** How long the glow takes to spread and die before a preview, and the black after it. */
-const SPREAD = 3_500;
+/** The way into the night: the glow fills the screen, and later dies out from the inside. */
+const BEDTIME = { grow: GROW, wait: NIGHT_AFTER - DIE - 1_000, die: DIE };
+/** The same before a preview, but quicker, and the black after it. */
+const PREVIEW = { grow: 2_500, wait: 2_700, die: 2_800 };
 const PAUSE = 400;
 
 type Props = {
+  light: Light;
   settings: Settings;
   problems: AlarmProblem[] | null;
-  /** The countdown to the night screen is running. */
+  /** On the way to the night screen. */
   nightComing: boolean;
   onTime: (hour: number, minute: number) => void;
   onFix: (problem: AlarmProblem) => void;
@@ -39,6 +42,7 @@ type Props = {
 };
 
 export function HomeScreen({
+  light,
   settings,
   problems,
   nightComing,
@@ -51,43 +55,52 @@ export function HomeScreen({
   const uses24h = useCalendars()[0]?.uses24hourClock ?? true;
   const { enabled } = settings;
   const pluggedIn = usePluggedIn();
-  const waking = useSharedValue(0);
-  const nightfall = useSharedValue(0);
+  const { lit, touch, held, waking, grow, die, gone } = light;
   const [leaving, setLeaving] = useState(false);
-  const dark = nightComing || leaving;
+  const way = leaving ? PREVIEW : nightComing ? BEDTIME : null;
   useEffect(() => {
-    nightfall.set(
-      dark
-        ? withTiming(1, {
-            duration: leaving ? SPREAD : NIGHT_AFTER,
-            easing: Easing.linear,
-            reduceMotion: ReduceMotion.Never,
-          })
-        : withTiming(0, { duration: 900, easing: Easing.out(Easing.cubic) })
-    );
-  }, [dark, leaving, nightfall]);
+    if (way) {
+      const never = ReduceMotion.Never;
+      grow.set(
+        withTiming(1, { duration: way.grow, easing: Easing.inOut(Easing.quad), reduceMotion: never })
+      );
+      const dying = { duration: way.die, easing: Easing.linear, reduceMotion: never };
+      die.set(withDelay(way.wait, withTiming(1, dying), never));
+      return;
+    }
+    // Back from the black: it grows from nothing, rather than playing the night backwards.
+    if (die.get() > 0.8) {
+      grow.set(0);
+      die.set(0);
+      gone.set(1);
+    }
+    const back = { duration: 900, easing: Easing.out(Easing.cubic) };
+    grow.set(withTiming(0, back));
+    die.set(withTiming(0, back));
+    gone.set(withTiming(0, back));
+  }, [die, gone, grow, way]);
   // Changes with every render of the app, which shouldn't restart the wait.
   const preview = useEffectEvent(onPreview);
   useEffect(() => {
     if (!leaving) return;
-    const timer = setTimeout(() => preview(), SPREAD + PAUSE);
+    const timer = setTimeout(() => preview(), PREVIEW.wait + PREVIEW.die + PAUSE);
     return () => clearTimeout(timer);
   }, [leaving]);
 
-  // The menu gives way as the glow spreads over it.
+  // The menu makes way before the glow is behind the text.
   const fade = useAnimatedStyle(() => ({
-    opacity: 1 - Math.min(1, Math.max(0, (nightfall.get() - 0.15) / 0.35)),
+    opacity: 1 - Math.min(1, Math.max(0, (grow.get() - 0.1) / 0.25)),
   }));
-  // Once it can't be seen, it can't be tapped either.
+  // Once it can't be seen, a tap anywhere turns Dawnlight off.
   const [covered, setCovered] = useState(false);
   useEffect(() => {
-    if (!dark) return;
-    const timer = setTimeout(() => setCovered(true), (leaving ? SPREAD : NIGHT_AFTER) * 0.4);
+    if (!nightComing) return;
+    const timer = setTimeout(() => setCovered(true), GROW * 0.42);
     return () => {
       clearTimeout(timer);
       setCovered(false);
     };
-  }, [dark, leaving]);
+  }, [nightComing]);
 
   const quiet = canSwitchDnd ? problems != null && !problems.includes('dnd') : settings.dnd;
   const wakeProblem = problems?.find((problem) => problem !== 'dnd');
@@ -105,49 +118,72 @@ export function HomeScreen({
     { label: 'Plugged in', done: pluggedIn },
   ];
   const ready = checks.every((check) => check.done);
-  const lit = enabled || ready;
-  const [title, setTitle] = useState<{ y: number; width: number }>();
+  // The checklist stands in for the glow until everything is done, plus a moment to see it so.
+  const [listing, setListing] = useState(false);
+  const known = problems != null;
+  useEffect(() => {
+    if (!known) return;
+    const timer = setTimeout(() => setListing(!ready), ready ? 900 : 0);
+    return () => clearTimeout(timer);
+  }, [known, ready]);
+  // Once on, it can always be turned off, even if the charger comes loose.
+  const showGlow = enabled || (ready && !listing);
+  useEffect(() => {
+    lit.set(withTiming(showGlow ? 1 : 0, { duration: 900 }));
+  }, [lit, showGlow]);
   const [titleReady] = useFonts({ Anton_400Regular });
 
   return (
-    <View style={styles.fill}>
-      {/* Behind the text, so that stays white. */}
-      <Glow
-        asleep={!enabled}
-        waking={waking}
-        level={lit ? 0.72 : 0.45}
-        title={titleReady ? title : undefined}
-        nightfall={nightfall}
-      />
-      <Animated.View style={[styles.menu, covered && styles.covered, fade]}>
-        <View
-          style={[styles.titleBox, !titleReady && styles.hidden]}
-          onLayout={({ nativeEvent: { layout } }) =>
-            setTitle({ y: layout.y + layout.height / 2, width: layout.width })
-          }
+    <Animated.View style={styles.fill} entering={FadeIn.duration(900)}>
+      <Animated.View style={[styles.menu, leaving && styles.covered, fade]}>
+        <Text
+          style={[styles.title, !titleReady && styles.hidden]}
+          accessibilityRole="header"
+          maxFontSizeMultiplier={1.3}
         >
-          <Title style={styles.title} />
-        </View>
-        <View style={styles.middle}>
-          <View style={styles.clocks}>
-            <SideClock label="Starts at" text={clockText(startOf(settings), uses24h)} />
-            <WakeClock time={settings} uses24h={uses24h} onChange={onTime} />
-            <SideClock label="Ends at" text={clockText(endOf(settings), uses24h)} />
-          </View>
-          <Checklist checks={checks} />
+          Dawnlight
+        </Text>
+        <View style={styles.clocks}>
+          <SideClock label="Starts at" text={clockText(startOf(settings), uses24h)} />
+          <WakeClock time={settings} uses24h={uses24h} onChange={onTime} />
+          <SideClock label="Ends at" text={clockText(endOf(settings), uses24h)} />
         </View>
       </Animated.View>
-      <View style={styles.button}>
-        <MainButton
-          label={enabled ? 'Turn off' : 'Turn on'}
-          disabled={!lit}
-          waking={waking}
-          nightfall={nightfall}
-          onPress={leaving ? () => {} : enabled ? onTurnOff : onTurnOn}
-          onHold={() => setLeaving(true)}
+      <Animated.View style={[styles.middle, leaving && styles.covered, fade]}>
+        {showGlow ? (
+          <Animated.View key="glow" entering={FadeIn.duration(900)}>
+            <GlowButton
+              label={enabled ? 'Turn off' : 'Turn on'}
+              hint={enabled ? 'Tap to turn off' : 'Tap to turn on, hold to preview'}
+              touch={touch}
+              held={held}
+              waking={waking}
+              onPress={enabled ? onTurnOff : onTurnOn}
+              onHold={() => setLeaving(true)}
+            />
+          </Animated.View>
+        ) : (
+          listing && (
+            <Animated.View
+              key="list"
+              style={styles.list}
+              entering={FadeIn.duration(400)}
+              exiting={FadeOut.duration(400)}
+            >
+              <Checklist checks={checks} />
+            </Animated.View>
+          )
+        )}
+      </Animated.View>
+      {covered && !leaving && (
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          accessibilityRole="button"
+          accessibilityLabel="Turn off"
+          onPress={onTurnOff}
         />
-      </View>
-    </View>
+      )}
+    </Animated.View>
   );
 }
 
@@ -172,31 +208,26 @@ const styles = StyleSheet.create({
     maxWidth: 460,
     alignSelf: 'center',
     paddingHorizontal: 32,
-    // The title brings room of its own for its glow.
-    paddingTop: Platform.OS === 'web' ? 30 : 66,
-    paddingBottom: BUTTON_BOTTOM + BUTTON_HEIGHT,
+    paddingTop: Platform.OS === 'web' ? 40 : 76,
+    justifyContent: 'space-between',
+    paddingBottom: 44,
   },
   covered: { pointerEvents: 'none' },
+  // Over the menu, in the exact middle, where the glow and the sunrise are.
   middle: {
-    flex: 1,
-    // The same space over and under the checklist.
-    justifyContent: 'space-evenly',
-  },
-  button: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: BUTTON_BOTTOM,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
+    justifyContent: 'center',
     pointerEvents: 'box-none',
   },
+  list: { width: '100%', paddingHorizontal: 32 },
   title: {
     fontFamily: 'Anton_400Regular',
     fontSize: 30,
     lineHeight: 46,
+    color: colors.white,
     textAlign: 'center',
   },
-  titleBox: { alignSelf: 'center' },
   hidden: { opacity: 0 },
   clocks: {
     flexDirection: 'row',

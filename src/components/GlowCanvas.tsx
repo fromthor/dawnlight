@@ -1,115 +1,162 @@
 import { Canvas, Fill, Shader, Skia } from '@shopify/react-native-skia';
 import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import { Easing, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import {
+  Easing,
+  useAnimatedReaction,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
+import { dawnAt, type Dawn } from '../dawn';
+import type { Light } from '../light';
+import { waveAt } from '../waves';
 import { GLOW_SHADER } from './glowShader';
-import { LIGHT_BOTTOM } from './menuLayout';
 
 const effect = Skia.RuntimeEffect.Make(GLOW_SHADER);
 
 /** 30 frames a second keeps the swaying smooth without running the phone hot. */
 const FRAME = 33;
 
-/** How long the light takes to turn from blue to the sunrise's colours, or back. */
-const TURN = 15_000;
+/** How long a new glow takes to be born, and the old one around it to die. */
+const BIRTH = { duration: 1_000, easing: Easing.out(Easing.quad) };
 
-/** The button's glow sways this slowly; 1 is the pace of a full sunrise. */
-const CALM = 0.12;
+/** The menu's glow sways this slowly; 1 is the pace of a full sunrise. */
+const CALM = 0.2;
+/** Seconds from one breath to the next. */
+const BREATH = 5.5;
 
-/** How bright the glow is before the sunrise starts to spread. */
+/** How bright the menu's glow is. */
 const GLOW_LEVEL = 0.72;
-/** Weak, so the title stays easy to read. */
-const TITLE_LEVEL = 0.42;
-/** How bright it is once it has spread over the menu: warm, not white. */
-const SPREAD_LEVEL = 0.7;
-/** The sunrise first brings back the button's glow, up to here, and grows from there. */
+/** A sunrise first grows the menu's glow back, up to here, and goes on from there. */
 const KINDLED = 0.2;
 
+/** A wave comes in quickly and only fades near the far side. */
+const fadeAcross = (at: number) => Math.min(1, at / 0.1, (1 - at) / 0.3);
+/** Two that hit each other halfway break up soon after. */
+const fadeAfterHit = (at: number) => Math.max(0, Math.min(1, at / 0.1, (0.8 - at) / 0.25));
+
 export type GlowProps = {
-  /** The sunrise, 0..1 for a given clock time. Without it, this is the button's glow. */
-  progressAt?: (now: number) => number;
-  /** How far the sunrise's colours have come from blue to gold. */
-  warmth?: SharedValue<number>;
-  /** How bright the button's glow is. */
-  level?: number;
-  /** Light and dark blue instead of the sunrise's colours. */
-  asleep?: boolean;
-  /** While `asleep`, brings the sunrise's colours in as it goes from 0 to 1. */
-  waking?: SharedValue<number>;
-  /** Puts a cool and warm haze around the title: how far down its middle is, and its width. */
-  title?: { y: number; width: number };
-  /**
-   * As it goes from 0 to 1, the button's glow spreads over the whole screen and then dies
-   * from the inside. A sunrise only does the dying.
-   */
-  nightfall?: SharedValue<number>;
+  light: Light;
+  /** The sunrise to show. Without one, this is the menu's glow. */
+  dawn: Dawn | null;
+  /** Light and dark blue instead of the sunrise's colours, on the menu. */
+  asleep: boolean;
+  /** Holds still while there is nothing to see, to spare the battery all night. */
+  paused: boolean;
 };
 
-export default function GlowCanvas({
-  progressAt,
-  warmth,
-  level = 0,
-  asleep = false,
-  waking,
-  title,
-  nightfall,
-}: GlowProps) {
+export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
+  const { lit, touch, held, waking, grow, die, gone, shrink } = light;
   const window = useWindowDimensions();
-  // Measured, so the light is exactly behind the button.
   const [size, setSize] = useState({ width: window.width, height: window.height });
   const progress = useSharedValue(0);
+  const ending = useSharedValue(0);
   const time = useSharedValue(0);
+  const breath = useSharedValue(0);
+  const origin = useSharedValue([1, 0]);
+  const rival = useSharedValue([-1, 0]);
+  const wave = useSharedValue([0, 0, 0]);
+  const fresh = useSharedValue(1);
+  const before = useSharedValue(0);
+  // The newest glow and the one before it, see the shader.
+  const warm = useSharedValue([asleep ? 0 : 1, 0]);
+  const seed = useSharedValue([0, 0]);
 
   useEffect(() => {
+    if (paused) return;
     let last = Date.now();
     const draw = () => {
       const now = Date.now();
-      const reached = progressAt ? progressAt(now) : 0;
-      progress.set(reached);
+      const { glow, ending: over, warmth } = dawn
+        ? dawnAt(dawn, now)
+        : { glow: grow.get(), ending: 0, warmth: 0 };
+      const reached = glow * (1 - Math.max(shrink.get(), over));
+      progress.set(glow);
+      ending.set(over);
       // Livelier as it grows.
       time.set(time.get() + ((now - last) / 1000) * (CALM + (1 - CALM) * reached));
       last = now;
+      breath.set(Math.sin((now / 1000 / BREATH) * 2 * Math.PI));
+      if (dawn) {
+        warm.set([warmth, 0]);
+        fresh.set(1);
+      }
+      const rolling = waveAt(now);
+      if (!rolling) {
+        wave.set([0, 0, 0]);
+        return;
+      }
+      const { at, from, rival: other } = rolling;
+      origin.set([from.x, from.y]);
+      if (other) rival.set([other.x, other.y]);
+      // Gentle on the menu and at first, like everything else.
+      const strength = 0.55 + 0.45 * reached;
+      const each = strength * (other ? fadeAfterHit(at) : fadeAcross(at));
+      wave.set([at, each, other ? each : 0]);
     };
     draw();
     const timer = setInterval(draw, FRAME);
     return () => clearInterval(timer);
-  }, [progress, progressAt, time]);
+  }, [breath, dawn, ending, fresh, grow, origin, paused, progress, rival, shrink, time, warm, wave]);
 
-  const lamp = useSharedValue(0);
+  // Back on the menu, the glow carries on from where the sunrise left it.
+  const sunrise = dawn != null;
   useEffect(() => {
-    lamp.set(withTiming(level, { duration: 900 }));
-  }, [level, lamp]);
+    if (!sunrise) shrink.set(0);
+  }, [shrink, sunrise]);
 
-  const awakeTarget = asleep ? 0 : 1;
-  const awake = useSharedValue(awakeTarget);
-  useEffect(() => {
-    awake.set(withTiming(awakeTarget, { duration: TURN, easing: Easing.linear }));
-  }, [awakeTarget, awake]);
+  // On the menu, other colours always come with a new glow.
+  useAnimatedReaction(
+    () => (sunrise ? null : asleep && held.get() === 0 ? 0 : 1),
+    (wanted) => {
+      if (wanted == null) return;
+      const [current] = warm.get();
+      if (Math.abs(current - wanted) < 0.05) return;
+      const [shape] = seed.get();
+      before.set(fresh.get());
+      warm.set([wanted, current]);
+      seed.set([(shape + 7.31) % 60, shape]);
+      fresh.set(0);
+      fresh.set(withTiming(1, BIRTH));
+    },
+    [asleep, sunrise]
+  );
 
-  const titleY = title?.y ?? 0;
-  const titleHalf = Math.max(1, (title?.width ?? 0) / 2);
-  const titleLevel = title ? TITLE_LEVEL : 0;
-  const sunrise = progressAt != null;
   const uniforms = useDerivedValue(() => {
+    const smooth = (x: number) => {
+      const c = Math.min(1, Math.max(0, x));
+      return c * c * (3 - 2 * c);
+    };
+    const over = Math.max(shrink.get(), ending.get());
     const p = progress.get();
-    const kindled = Math.min(1, p / KINDLED);
-    const night = nightfall ? nightfall.get() : 0;
     const spread = sunrise
-      ? Math.max(0, (p - KINDLED / 2) / (1 - KINDLED / 2))
-      : Math.min(1, night / 0.58);
-    const small = sunrise ? GLOW_LEVEL * kindled * kindled * (3 - 2 * kindled) : lamp.get();
-    const full = sunrise ? 1 : SPREAD_LEVEL;
-    const dying = sunrise ? night : Math.max(0, (night - 0.55) / 0.45);
+      ? Math.max(0, (p * (1 - over) - KINDLED / 2) / (1 - KINDLED / 2))
+      : grow.get();
+    // How much of the menu's glow is there: a sunrise grows it from nothing, and so does
+    // coming back from the night.
+    const kindled = smooth(p / KINDLED);
+    const left = sunrise
+      ? kindled + (1 - kindled) * over
+      : 1 - smooth(gone.get());
+    const small = GLOW_LEVEL * (sunrise ? 1 : lit.get());
+    const pressed = touch.get();
+    const swell = 1 + 0.07 * breath.get() * (1 - spread) + 0.16 * pressed + 0.3 * waking.get();
     return {
       size: [size.width, size.height],
-      centre: [size.width / 2, size.height - LIGHT_BOTTOM],
       progress: spread,
-      level: small + (full - small) * spread,
-      dying: dying * dying * (3 - 2 * dying),
-      title: [titleY, titleHalf, titleLevel * (1 - spread)],
+      swell: swell * (0.12 + 0.88 * left),
+      level: (small + (1 - small) * spread) * Math.min(1, left * 2.5) * (1 + 0.12 * pressed),
+      dying: sunrise ? 0 : smooth(die.get()),
+      origin: origin.get(),
+      rival: rival.get(),
+      wave: wave.get(),
       time: time.get(),
-      awake: warmth ? warmth.get() : Math.max(awake.get(), waking ? waking.get() : 0),
+      fresh: fresh.get(),
+      before: before.get(),
+      warm: warm.get(),
+      seed: seed.get(),
     };
   });
 

@@ -79,21 +79,25 @@ const SETTLED = { glow: 0.8, intensity: 0.55 };
 
 /**
  * The shape of the morning: up from nothing, a short peak that nudges you awake,
- * then down to a gentler level that fades out at the very end. `glow` is how far the
- * light has spread; `intensity` drives screen brightness and sound;
+ * then down to a gentler level. `glow` is how far the light has spread; `ending` goes from
+ * 0 to 1 at the very end, as it shrinks back to the menu's glow; `intensity` drives screen brightness and sound;
  * `warmth` takes the colours from night blue to gold on the way up, and leaves them there.
  */
-export function dawnAt(dawn: Dawn, now: number): { glow: number; intensity: number; warmth: number } {
+export function dawnAt(
+  dawn: Dawn,
+  now: number
+): { glow: number; ending: number; intensity: number; warmth: number } {
   const climbs = Math.max(0, (now - dawn.startedAt) / dawn.duration);
   if (climbs < 1) {
-    return { glow: climbs, intensity: climbs, warmth: climbs };
+    return { glow: climbs, ending: 0, intensity: climbs, warmth: climbs };
   }
   // Holds the peak for a tenth of the climb, then takes half a climb to ease down.
   const x = Math.min(1, Math.max(0, (climbs - 1.1) / 0.5));
   const eased = x * x * (3 - 2 * x);
   const left = Math.min(1, Math.max(0, (2 - climbs) / 0.15));
   return {
-    glow: left * (1 - (1 - SETTLED.glow) * eased),
+    glow: 1 - (1 - SETTLED.glow) * eased,
+    ending: 1 - left,
     intensity: left * (1 - (1 - SETTLED.intensity) * eased),
     warmth: 1,
   };
@@ -107,3 +111,6 @@ export function clockText({ hour, minute }: Time, uses24h: boolean): string {
 
 /** From turning on until the menu has given way to the black night screen. */
 export const NIGHT_AFTER = 30_000;
+/** In that time the glow takes this long to fill the screen, and this long to die out. */
+export const GROW = 15_000;
+export const DIE = 12_000;

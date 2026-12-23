@@ -1,9 +1,9 @@
 # Dawnlight
 
 A summer morning for dark winters. Pick when to wake up. Fifteen minutes before, the screen starts black,
-a small glow appears near the bottom and spreads, from blue to gold, until it fills the room, and forest sounds and
+a small glow appears in the middle and spreads, from blue to gold, until it fills the room, and forest sounds and
 quiet music rise with them. It peaks at your wake-up time, then eases down
-and fades out fifteen minutes after.
+and, fifteen minutes after, shrinks back to the glow in the menu.
 
 ## Run it
 
@@ -14,10 +14,11 @@ npx expo start         # Expo Go: everything except waking a locked phone
 npm run web            # quick look in a browser
 ```
 
-Hold the "Turn on" button for a few seconds to preview the whole sunrise in one minute.
+The glow in the middle of the menu is the button. Tap it to turn Dawnlight on or off, and hold
+it for a few seconds to preview the whole sunrise in one minute, which leaves it on.
 
-"Turn on" works once everything on the bedtime checklist is ticked. After 30 seconds the
-screen goes black and stays on until the sunrise, so leave the phone plugged in.
+The bedtime checklist takes its place until everything on it is ticked. Once on, the
+glow fills the screen, dies out to black within 30 seconds, and the screen stays on until the sunrise, so leave the phone plugged in.
 Tapping the black screen turns Dawnlight off. During a sunrise, hold a
 finger anywhere on the screen for a few seconds to end it.
 

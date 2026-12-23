@@ -4,7 +4,9 @@ import { Alert, AppState, StyleSheet, View } from 'react-native';
 
 import * as alarm from './alarm';
 import { currentDawn, isOver, NIGHT_AFTER, nextTime, previewDawn, startOf, type Dawn, type Settings } from './dawn';
+import { Glow } from './components/Glow';
 import { guideFor } from './guides';
+import { useLight } from './light';
 import { BedsideScreen } from './screens/BedsideScreen';
 import { DawnScreen } from './screens/DawnScreen';
 import { HomeScreen } from './screens/HomeScreen';
@@ -13,6 +15,9 @@ import { useSettings } from './useSettings';
 
 /** An alarm left on from yesterday only brings the night back this close to its sunrise. */
 const EVENING = 12 * 60 * 60_000;
+
+/** After a sunrise the menu stays at least this long before it goes dark again. */
+const REST = 10_000;
 
 export default function App() {
   const { settings, save } = useSettings();
@@ -23,23 +28,14 @@ export default function App() {
   // Null until they have been looked up.
   const [problems, setProblems] = useState<alarm.AlarmProblem[] | null>(null);
   const [guide, setGuide] = useState<alarm.AlarmProblem | null>(null);
+  const light = useLight();
   const dawnRef = useRef<Dawn | null>(null);
+  const restUntil = useRef(0);
 
   const show = useCallback((next: Dawn | null) => {
     dawnRef.current = next;
     setDawn(next);
   }, []);
-
-  const endDawn = useCallback(() => {
-    if (dawnRef.current?.preview === false) {
-      save({ endedAt: Date.now() });
-      setBedside(false);
-      setJustTurnedOn(false);
-      alarm.morningOver();
-    }
-    show(null);
-    alarm.dawnEnded();
-  }, [save, show]);
 
   const closeGuide = useCallback(() => setGuide(null), []);
 
@@ -56,6 +52,26 @@ export default function App() {
       Alert.alert('The alarm could not be set', String(error));
     }
   }, [save]);
+
+  const endDawn = useCallback(() => {
+    const ended = dawnRef.current;
+    restUntil.current = Date.now() + REST;
+    if (ended?.preview === false) {
+      save({ endedAt: Date.now() });
+      setBedside(false);
+      setJustTurnedOn(false);
+      alarm.morningOver();
+    }
+    // The sunrise's glow lives on in the menu.
+    light.gone.set(0);
+    show(null);
+    alarm.dawnEnded();
+    // A preview leaves Dawnlight on, like a real sunrise does.
+    if (ended?.preview && !settings?.enabled) {
+      setJustTurnedOn(true);
+      apply(save({ enabled: true, armedAt: Date.now(), endedAt: 0 }));
+    }
+  }, [apply, light, save, settings?.enabled, show]);
 
   useEffect(() => {
     alarm.findProblems().then(setProblems);
@@ -132,6 +148,7 @@ export default function App() {
   useEffect(() => {
     if (!waiting) return;
     const check = () => {
+      if (Date.now() < restUntil.current) return;
       if (justTurnedOn || nextTime(startOf(settings), Date.now()) - Date.now() < EVENING) {
         setNightComing(true);
       }
@@ -153,12 +170,13 @@ export default function App() {
 
   let screen = null;
   if (dawn) {
-    screen = <DawnScreen key={dawn.startedAt} dawn={dawn} onEnd={endDawn} />;
+    screen = <DawnScreen key={dawn.startedAt} dawn={dawn} light={light} onEnd={endDawn} />;
   } else if (settings && bedside && settings.enabled) {
     screen = <BedsideScreen onTurnOff={turnOff} onExit={() => setBedside(false)} />;
   } else if (settings) {
     screen = (
       <HomeScreen
+        light={light}
         settings={settings}
         problems={problems}
         nightComing={nightComing}
@@ -178,6 +196,10 @@ export default function App() {
   return (
     <View style={styles.root}>
       <StatusBar style="light" hidden={dawn != null || bedside} />
+      {/* The only one, under every screen, so it never starts over. */}
+      {settings && (
+        <Glow light={light} dawn={dawn} asleep={!settings.enabled} paused={bedside && !dawn} />
+      )}
       {screen}
       {guide && video && !dawn && (
         <SettingsGuide problem={guide} video={video} onDone={closeGuide} />

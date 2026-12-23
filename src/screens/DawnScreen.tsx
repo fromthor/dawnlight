@@ -1,146 +1,99 @@
 import { useKeepAwake } from 'expo-keep-awake';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { Easing, ReduceMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useCallback, useEffect, useRef } from 'react';
+import { BackHandler, Pressable, StyleSheet } from 'react-native';
+import { Easing, ReduceMotion, withTiming } from 'react-native-reanimated';
 
 import { restoreScreenBrightness, setScreenBrightness } from '../brightness';
-import { Glow } from '../components/Glow';
-import { ButtonFace, COUNTDOWN, labelStyle, useLabelFade } from '../components/MainButton';
-import { BUTTON_BOTTOM } from '../components/menuLayout';
 import { dawnAt, type Dawn } from '../dawn';
+import type { Light } from '../light';
 import { startSound } from '../sound';
 
-/** A shorter touch only shows the button. */
-const HOLD_AFTER = 200;
-const BUTTON_FOR = 6_000;
-/** How long the light and sound take to die once stopped. */
-const DIE = 3_000;
+/** How long a hold takes to shrink a full sunrise. A small one goes faster, down to this. */
+const SHRINK = 3_000;
+const SHRINK_LEAST = 1_000;
+/** How long it takes to grow back when let go too soon. */
+const REGROW = 1_200;
 
-/** Black and silent, up to a bright peak at the wake-up time, then gently back down. */
-export function DawnScreen({ dawn, onEnd }: { dawn: Dawn; onEnd: () => void }) {
+type Props = { dawn: Dawn; light: Light; onEnd: () => void };
+
+/**
+ * Black and silent, up to a bright peak at the wake-up time, then gently back down. The glow
+ * itself is the app's. Holding anywhere shrinks it, and once it is as small as on the menu,
+ * the sunrise is over.
+ */
+export function DawnScreen({ dawn, light, onEnd }: Props) {
   useKeepAwake();
-  const [button, setButton] = useState(false);
-  const [holding, setHolding] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const stoppedAt = useRef<number | null>(null);
-  const warmth = useSharedValue(0);
-  const dying = useSharedValue(0);
-  const held = useSharedValue(0);
-  const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const fade = useLabelFade(dying);
-  const progressAt = useCallback((now: number) => dawnAt(dawn, now).glow, [dawn]);
+  const { lit, touch, held, waking, grow, die, gone, shrink } = light;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  // The menu's glow is gone by now, or was never there. What comes back is new, and it is
+  // there to stay when the sunrise is over.
+  useEffect(() => {
+    lit.set(1);
+    touch.set(0);
+    held.set(0);
+    waking.set(0);
+    gone.set(1);
+    grow.set(0);
+    die.set(0);
+    return () => clearTimeout(timer.current);
+  }, [lit, touch, held, waking, gone, grow, die]);
 
   useEffect(() => {
     const sound = startSound();
     const update = () => {
-      const now = Date.now();
-      const { intensity, ...light } = dawnAt(dawn, now);
-      const gone = stoppedAt.current == null ? 0 : Math.min(1, (now - stoppedAt.current) / DIE);
-      warmth.set(light.warmth);
-      sound.setIntensity(intensity * (1 - gone));
+      const { intensity } = dawnAt(dawn, Date.now());
+      sound.update(intensity * (1 - shrink.get()));
       setScreenBrightness(intensity);
     };
     update();
-    const timer = setInterval(update, 200);
+    const ticks = setInterval(update, 100);
     return () => {
-      clearInterval(timer);
+      clearInterval(ticks);
       sound.stop();
       restoreScreenBrightness();
     };
-  }, [dawn, warmth]);
+  }, [dawn, shrink]);
 
-  const stop = useCallback(() => {
-    if (stoppedAt.current != null) return;
-    stoppedAt.current = Date.now();
-    setStopping(true);
-    dying.set(
-      withTiming(1, { duration: DIE, easing: Easing.linear, reduceMotion: ReduceMotion.Never })
+  const hold = useCallback(() => {
+    clearTimeout(timer.current);
+    const { glow } = dawnAt(dawn, Date.now());
+    const duration = Math.max(SHRINK_LEAST, SHRINK * glow) * (1 - shrink.get());
+    shrink.set(
+      withTiming(1, { duration, easing: Easing.linear, reduceMotion: ReduceMotion.Never })
     );
-  }, [dying]);
+    timer.current = setTimeout(() => {
+      shrink.set(1);
+      onEnd();
+    }, duration);
+  }, [dawn, onEnd, shrink]);
 
-  useEffect(() => {
-    if (!stopping) return;
-    const timer = setTimeout(onEnd, DIE);
-    return () => clearTimeout(timer);
-  }, [stopping, onEnd]);
+  const release = () => {
+    clearTimeout(timer.current);
+    shrink.set(withTiming(0, { duration: REGROW, easing: Easing.inOut(Easing.quad) }));
+  };
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      stop();
+      hold();
       return true;
     });
     return () => back.remove();
-  }, [stop]);
-
-  useEffect(() => {
-    if (!button || holding || stopping) return;
-    const timer = setTimeout(() => setButton(false), BUTTON_FOR);
-    return () => clearTimeout(timer);
-  }, [button, holding, stopping]);
-
-  useEffect(() => () => clearTimeout(holdTimer.current), []);
-
-  const pressIn = () => {
-    if (stopping) return;
-    setButton(true);
-    setHolding(true);
-    holdTimer.current = setTimeout(() => {
-      held.set(
-        withTiming(1, {
-          duration: COUNTDOWN,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.Never,
-        })
-      );
-      holdTimer.current = setTimeout(() => {
-        held.set(withTiming(0, { duration: 300 }));
-        stop();
-      }, COUNTDOWN);
-    }, HOLD_AFTER);
-  };
-
-  const pressOut = () => {
-    clearTimeout(holdTimer.current);
-    setHolding(false);
-    held.set(withTiming(0, { duration: 300 }));
-  };
+  }, [hold]);
 
   return (
-    <View style={styles.fill}>
-      <Glow progressAt={progressAt} warmth={warmth} nightfall={dying} />
-      <Pressable
-        style={styles.fill}
-        accessibilityRole="button"
-        accessibilityLabel="Hold to stop"
-        accessibilityActions={[{ name: 'activate' }]}
-        onAccessibilityAction={stop}
-        onPressIn={pressIn}
-        onPressOut={pressOut}
-      />
-      {button && (
-        <View style={styles.button}>
-          <ButtonFace held={held}>
-            <Animated.View style={fade}>
-              <Text selectable={false} style={labelStyle}>
-                Hold to stop
-              </Text>
-            </Animated.View>
-          </ButtonFace>
-        </View>
-      )}
-    </View>
+    <Pressable
+      style={styles.fill}
+      accessibilityRole="button"
+      accessibilityLabel="Hold to stop"
+      accessibilityActions={[{ name: 'activate' }]}
+      onAccessibilityAction={hold}
+      onPressIn={hold}
+      onPressOut={release}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1, backgroundColor: 'transparent' },
-  // Right where the menu's button is. It only shows the countdown: the whole screen is held.
-  button: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: BUTTON_BOTTOM,
-    alignItems: 'center',
-    pointerEvents: 'none',
-  },
+  fill: { flex: 1 },
 });

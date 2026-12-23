@@ -1,5 +1,5 @@
-// Synthesizes the two loops the sunrise plays, so the app ships no third-party audio.
-//   node scripts/make-audio.mjs          both
+// Synthesizes the two loops and the waves the sunrise plays, so the app ships no third-party audio.
+//   node scripts/make-audio.mjs          all of them
 //   node scripts/make-audio.mjs forest   just one
 // Each loop fades to silence at its ends, and the two have different lengths, so
 // one loop's restart is always covered by the other.
@@ -252,6 +252,38 @@ function music() {
   return reverb(buf, { decay: 0.87, damp: 0.45, wet: 0.7 });
 }
 
+// ---- Waves --------------------------------------------------------------
+
+/** One soft wave of air and surf that rolls across from one side to the other. */
+function wave(fromLeft) {
+  const seconds = 7.5; // As long as a wave in src/waves.ts takes to cross.
+  const rand = rng(77);
+  const buf = stereo(seconds);
+  const n = buf[0].length;
+  let low = 0;
+  let lower = 0;
+  let rumble = 0;
+  let hiss = 0;
+  for (let i = 0; i < n; i++) {
+    const u = i / n;
+    // Swells up, and draws back a little slower.
+    const env = smooth(u / 0.45) * smooth((1 - u) / 0.55);
+    const white = rand() * 2 - 1;
+    // Opens up as it passes, then dulls again.
+    const open = 0.015 + 0.11 * env * env;
+    low += (white - low) * open;
+    lower += (low - lower) * open;
+    rumble += (white - rumble) * 0.006;
+    hiss += (white - hiss) * 0.35;
+    const s = env * (lower * 1.6 + rumble * 1.4 + (white - hiss) * 0.02 * env * env);
+    const across = 0.04 + 0.9 * smooth(u);
+    const pan = ((fromLeft ? across : 1 - across) * Math.PI) / 2;
+    buf[0][i] = s * Math.cos(pan);
+    buf[1][i] = s * Math.sin(pan);
+  }
+  return reverb(buf, { decay: 0.75, damp: 0.5, wet: 0.35 });
+}
+
 // ---- Output -------------------------------------------------------------
 
 function finish(name, buf, { peak, fade }) {
@@ -289,3 +321,7 @@ function finish(name, buf, { peak, fade }) {
 const only = process.argv[2];
 if (!only || only === 'forest') finish('forest', forest(), { peak: 0.85, fade: 4 });
 if (!only || only === 'music') finish('music', music(), { peak: 0.8, fade: 3 });
+if (!only || only === 'waves') {
+  finish('wave-left', wave(true), { peak: 0.7, fade: 0.8 });
+  finish('wave-right', wave(false), { peak: 0.7, fade: 0.8 });
+}
