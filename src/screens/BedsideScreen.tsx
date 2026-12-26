@@ -5,13 +5,12 @@ import { BackHandler, Pressable, StyleSheet } from 'react-native';
 import { restoreScreenBrightness, setScreenBrightness } from '../brightness';
 
 type Props = {
-  onTurnOff: () => void;
-  /** Back to the menu with the alarm still on. */
+  /** Back to the menu, with Dawnlight still on. */
   onExit: () => void;
 };
 
-/** A black screen that waits for morning. A tap anywhere turns Dawnlight off. */
-export function BedsideScreen({ onTurnOff, onExit }: Props) {
+/** A black screen that waits for morning. A tap anywhere brings the menu back. */
+export function BedsideScreen({ onExit }: Props) {
   useKeepAwake();
 
   useEffect(() => {
@@ -31,8 +30,8 @@ export function BedsideScreen({ onTurnOff, onExit }: Props) {
     <Pressable
       style={styles.fill}
       accessibilityRole="button"
-      accessibilityLabel="Turn off"
-      onPress={onTurnOff}
+      accessibilityLabel="Show the menu"
+      onPress={onExit}
     />
   );
 }

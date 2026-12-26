@@ -16,8 +16,11 @@ import { useSettings } from './useSettings';
 /** An alarm left on from yesterday only brings the night back this close to its sunrise. */
 const EVENING = 12 * 60 * 60_000;
 
-/** After a sunrise the menu stays at least this long before it goes dark again. */
+/** After a sunrise, or a tap in the dark, the menu stays at least this long before it goes dark again. */
 const REST = 10_000;
+
+/** A second tap this soon after one in the dark was meant for the dark too. */
+const DOUBLE_TAP = 700;
 
 export default function App() {
   const { settings, save } = useSettings();
@@ -31,6 +34,7 @@ export default function App() {
   const light = useLight();
   const dawnRef = useRef<Dawn | null>(null);
   const restUntil = useRef(0);
+  const shownAt = useRef(0);
 
   const show = useCallback((next: Dawn | null) => {
     dawnRef.current = next;
@@ -137,9 +141,18 @@ export default function App() {
   };
 
   const turnOff = () => {
+    if (Date.now() - shownAt.current < DOUBLE_TAP) return;
     setBedside(false);
     apply(save({ enabled: false }));
   };
+
+  // Someone who taps in the dark may only want to check the time they set, so it stays on.
+  const showMenu = useCallback(() => {
+    shownAt.current = Date.now();
+    restUntil.current = Date.now() + REST;
+    setNightComing(false);
+    setBedside(false);
+  }, []);
 
   const video = guide && guideFor(guide);
 
@@ -172,7 +185,7 @@ export default function App() {
   if (dawn) {
     screen = <DawnScreen key={dawn.startedAt} dawn={dawn} light={light} onEnd={endDawn} />;
   } else if (settings && bedside && settings.enabled) {
-    screen = <BedsideScreen onTurnOff={turnOff} onExit={() => setBedside(false)} />;
+    screen = <BedsideScreen onExit={showMenu} />;
   } else if (settings) {
     screen = (
       <HomeScreen
@@ -184,6 +197,7 @@ export default function App() {
         onFix={fix}
         onTurnOn={turnOn}
         onTurnOff={turnOff}
+        onStay={showMenu}
         onPreview={() => {
           show(previewDawn(Date.now()));
           // Makes sure it can be heard, just like the real one.

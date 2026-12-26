@@ -67,6 +67,7 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
   useEffect(() => {
     if (paused) return;
     let last = Date.now();
+    const since = last;
     const draw = () => {
       const now = Date.now();
       const { glow, ending: over, warmth } = dawn
@@ -82,7 +83,8 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
       last = now;
       breath.set(Math.sin((now / 1000 / BREATH) * 2 * Math.PI));
       if (dawn) awake.set(warmth);
-      const rolling = waveAt(now);
+      // Only where there is birdsong to go with it.
+      const rolling = dawn && waveAt(now, since);
       if (!rolling) {
         wave.set([0, 0, 0]);
         return;
@@ -90,7 +92,7 @@ export default function GlowCanvas({ light, dawn, asleep, paused }: GlowProps) {
       const { at, from, rival: other } = rolling;
       origin.set([from.x, from.y]);
       if (other) rival.set([other.x, other.y]);
-      // Gentle on the menu and at first, like everything else.
+      // Gentle at first, like everything else.
       const strength = 0.55 + 0.45 * reached;
       const each = strength * (other ? fadeAfterHit(at) : fadeAcross(at));
       wave.set([at, each, other ? each : 0]);

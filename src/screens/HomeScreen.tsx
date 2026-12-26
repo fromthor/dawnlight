@@ -27,6 +27,10 @@ const BEDTIME = { grow: GROW, wait: NIGHT_AFTER - DIE - 1_000, die: DIE };
 /** The same before a preview, but quicker, and the black after it. */
 const PREVIEW = { grow: 2_200, wait: 1_000, die: 2_400 };
 const PAUSE = 300;
+/** Back from the dark: what is left of the old glow dies out, up to this long, */
+const LAST_OF_IT = 450;
+/** and then a new one grows in the middle. */
+const RISE = 1_800;
 
 type Props = {
   light: Light;
@@ -38,6 +42,8 @@ type Props = {
   onFix: (problem: AlarmProblem) => void;
   onTurnOn: () => void;
   onTurnOff: () => void;
+  /** Called off the way to the night screen, to look at the menu a little longer. */
+  onStay: () => void;
   onPreview: () => void;
 };
 
@@ -50,6 +56,7 @@ export function HomeScreen({
   onFix,
   onTurnOn,
   onTurnOff,
+  onStay,
   onPreview,
 }: Props) {
   const uses24h = useCalendars()[0]?.uses24hourClock ?? true;
@@ -68,11 +75,21 @@ export function HomeScreen({
       die.set(withDelay(way.wait, withTiming(1, dying), never));
       return;
     }
-    // Back from the black: it grows from nothing, rather than playing the night backwards.
-    if (die.get() > 0.8) {
-      grow.set(0);
-      die.set(0);
-      gone.set(1);
+    // Back from the dark: it grows from nothing, rather than playing the night backwards.
+    const died = die.get();
+    if (died > 0.25) {
+      const last = { duration: LAST_OF_IT * (1 - died), easing: Easing.linear };
+      die.set(
+        withTiming(1, last, (finished) => {
+          if (!finished) return;
+          // All at once, so the old glow never flashes up again.
+          gone.set(1);
+          grow.set(0);
+          die.set(0);
+          gone.set(withTiming(0, { duration: RISE, easing: Easing.linear }));
+        })
+      );
+      return;
     }
     const back = { duration: 900, easing: Easing.out(Easing.cubic) };
     grow.set(withTiming(0, back));
@@ -87,12 +104,13 @@ export function HomeScreen({
     return () => clearTimeout(timer);
   }, [leaving]);
 
+  // Coming back from the dark, the menu appears along with the glow.
   // The glow rolls over the menu, which goes away while it is covered: after the glow has
   // reached the clock, and before the dark from the middle reaches the hint.
   const fade = useAnimatedStyle(() => ({
-    opacity: 1 - Math.min(1, Math.max(0, (grow.get() - 0.8) / 0.1)),
+    opacity: (1 - Math.min(1, Math.max(0, (grow.get() - 0.8) / 0.1))) * (1 - gone.get()),
   }));
-  // Once it can't be seen, a tap anywhere turns Dawnlight off.
+  // Once it can't be seen, a tap anywhere brings it back.
   const [covered, setCovered] = useState(false);
   useEffect(() => {
     if (!nightComing) return;
@@ -182,8 +200,8 @@ export function HomeScreen({
         <Pressable
           style={StyleSheet.absoluteFill}
           accessibilityRole="button"
-          accessibilityLabel="Turn off"
-          onPress={onTurnOff}
+          accessibilityLabel="Show the menu"
+          onPress={onStay}
         />
       )}
     </Animated.View>
